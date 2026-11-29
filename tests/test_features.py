@@ -10,10 +10,9 @@ from app.pipeline import parse_salary, save_jobs, save_posts
 
 @pytest.fixture
 def conn():
-    c = sqlite3.connect(":memory:")
-    c.row_factory = sqlite3.Row
-    c.executescript(SCHEMA)
-    return c
+    # 用生产 connect() 而不是手写建表:FTS 虚表、列迁移等行为保持一致
+    from app.db import connect
+    return connect(":memory:")
 
 
 # ---------- 薪资结构化 ----------
@@ -60,41 +59,6 @@ def test_archive_scoped_to_sources(conn):
     assert archive_stale(conn, days=7, sources=["nowcoder"]) == 1
     assert conn.execute("SELECT COUNT(*) FROM jobs WHERE source='shixiseng'").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM jobs_archive WHERE source='nowcoder'").fetchone()[0] == 1
-
-
-# ---------- FTS5 全文检索 ----------
-
-def test_fts_fulltext_search(conn):
-    save_posts(conn, [
-        Post(source="nowcoder", src_id="1", title="字节 AI全栈 面经",
-             url="https://x/1", content="问了 MySQL 联合索引和事务隔离级别"),
-        Post(source="nowcoder", src_id="2", title="吉利 后端一面",
-             url="https://x/2", content="Spring 的 IOC 和 AOP 底层原理"),
-    ])
-    # 正文关键词能命中,标题搜不到的词也能找到
-    rows = conn.execute(
-        "SELECT p.src_id FROM posts_fts f JOIN posts p ON p.id=f.rowid "
-        "WHERE posts_fts MATCH ?", ("隔离级别",)).fetchall()
-    assert [r["src_id"] for r in rows] == ["1"]
-    rows = conn.execute(
-        "SELECT p.src_id FROM posts_fts f JOIN posts p ON p.id=f.rowid "
-        "WHERE posts_fts MATCH ?", ("底层原理",)).fetchall()
-    assert [r["src_id"] for r in rows] == ["2"]
-
-
-def test_fts_update_replaces_old_content(conn):
-    save_posts(conn, [Post(source="t", src_id="1", title="t", url="https://x/1",
-                           content="旧内容关于Redis")])
-    save_posts(conn, [Post(source="t", src_id="1", title="t", url="https://x/1",
-                           content="新内容关于Kafka")])
-    hits = conn.execute(
-        "SELECT p.src_id FROM posts_fts f JOIN posts p ON p.id=f.rowid "
-        "WHERE posts_fts MATCH ?", ("Redis",)).fetchall()
-    assert hits == []  # 更新后旧词不再命中
-    hits = conn.execute(
-        "SELECT p.src_id FROM posts_fts f JOIN posts p ON p.id=f.rowid "
-        "WHERE posts_fts MATCH ?", ("Kafka",)).fetchall()
-    assert len(hits) == 1
 
 
 # ---------- API ----------

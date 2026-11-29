@@ -1,6 +1,6 @@
 """全局配置:路径、请求参数、限速策略。
 
-爬虫礼仪集中在这里定义:诚实 UA、按域名限速、单次运行页数上限。
+爬虫礼仪集中在这里定义:诚实 UA、按域名限速、低频运行、详情页限量补抓。
 """
 from pathlib import Path
 
@@ -55,6 +55,9 @@ MIN_ITEMS_PER_SOURCE = {
     "nowcoder-posts": 3,
 }
 
+DETAILS_PER_RUN = 5      # 每轮补抓的面经详情页数量(低频,详情页才是全文)
+
 # —— 展示 ——
 EXCERPT_LEN = 80         # 面经摘要截取长度
 CONTENT_LEN = 2000       # 面经全文入库截取长度(供全文检索)
+DETAIL_MIN_CHARS = 300   # 列表预览长度低于此值的才值得补抓详情页

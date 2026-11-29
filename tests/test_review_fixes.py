@@ -27,10 +27,8 @@ SAMPLES = Path(__file__).resolve().parent.parent / "data" / "samples"
 
 @pytest.fixture
 def conn():
-    c = sqlite3.connect(":memory:")
-    c.row_factory = sqlite3.Row
-    c.executescript(SCHEMA)
-    return c
+    from app.db import connect
+    return connect(":memory:")
 
 
 class Args:

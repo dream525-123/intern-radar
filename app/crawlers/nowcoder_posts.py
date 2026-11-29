@@ -19,6 +19,8 @@ import parsel
 
 from .. import config
 from ..models import Post
+from ..pipeline import clean_text
+from .base import HttpFetcher
 from .browser import render_html
 
 log = logging.getLogger("intern-radar")
@@ -139,6 +141,51 @@ def _guess_company(title: str) -> str:
     if len(token) < 2 or token.endswith(("吗", "?", "?")):
         return ""
     return token
+
+
+def parse_detail_html(html: str) -> str:
+    """从面经详情页(SSR)提取正文。
+
+    容器是 section.post-content-box;详情页正文(~1500 字)是
+    列表预览(~130 字)的十倍以上,"全文检索"全靠它。
+    """
+    sel = parsel.Selector(text=html)
+    node = sel.css("section.post-content-box")
+    if not node:
+        return ""
+    text = "".join(node[0].xpath(".//text()").getall())
+    return clean_text(text)[:config.CONTENT_LEN]
+
+
+def fetch_detail_text(fetcher: HttpFetcher | None, post_id: str) -> str | None:
+    """抓一条面经详情页并返回正文;失败返回 None,不影响主流程。"""
+    fetcher = fetcher or HttpFetcher(sample_prefix="nowcoder")
+    html = fetcher.get(f"https://www.nowcoder.com/discuss/{post_id}")
+    if not html:
+        return None
+    text = parse_detail_html(html)
+    return text or None
+
+
+def enrich_details(conn, limit: int = 5) -> int:
+    """为列表预览过短的面经补抓详情页正文,并刷新全文索引。
+
+    每轮限量(默认 5 条)+ 每请求限速,增量补齐存量。
+    """
+    from .db import update_post_content
+    rows = conn.execute(
+        """SELECT source, src_id FROM posts
+           WHERE source='nowcoder' AND length(content) < ?
+           ORDER BY last_seen_at DESC LIMIT ?""",
+        (config.DETAIL_MIN_CHARS, limit)).fetchall()
+    fetcher = HttpFetcher(sample_prefix="nowcoder")
+    done = 0
+    for row in rows:
+        text = fetch_detail_text(fetcher, row["src_id"])
+        if text:
+            update_post_content(conn, row["source"], row["src_id"], text)
+            done += 1
+    return done
 
 
 def fetch_posts(scroll_rounds: int = 5) -> list[Post]:

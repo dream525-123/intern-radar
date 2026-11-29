@@ -27,36 +27,56 @@ def _warn_if_drop(conn, source: str, count: int, started: str,
                   new_jobs: int = 0, new_posts: int = 0) -> None:
     """产出骤降告警(评审二 #5):低于阈值或环比跌一半时记录到输出与 run_log。
 
-    只告警不失败——0 条走"全部失败/零产出"的退出逻辑,少量产出
-    可能是站点侧的正常波动,但必须让人看得见。
+    环比基准用 items_count(抓到的总条数)——new_* 是新增数,稳态增量
+    抓取时恒为 0,拿它比较告警永远不触发(评审三 #1 的教训)。
+    只告警不失败——0 条走"全部失败/零产出"的退出逻辑。
     """
     warnings: list[str] = []
     floor = config.MIN_ITEMS_PER_SOURCE.get(source, 5)
     if count < floor:
         warnings.append(f"产出 {count} 条低于阈值 {floor},疑似选择器失效或页面改版")
     prev = conn.execute(
-        """SELECT new_jobs, new_posts FROM run_log
+        """SELECT items_count FROM run_log
            WHERE source=? AND status='ok' ORDER BY id DESC LIMIT 1""",
         (source,)).fetchone()  # 当前这次的日志还没写入,最新一行就是上一次
-    if prev is not None:
-        prev_count = prev["new_posts"] if source == "nowcoder-posts" else prev["new_jobs"]
-        if prev_count >= max(floor, 2) * 2 and count < prev_count * 0.5:
-            warnings.append(f"环比骤降:{prev_count} → {count}(跌幅超 50%)")
+    if prev is not None and prev["items_count"]:
+        if prev["items_count"] >= max(floor, 2) * 2 and count < prev["items_count"] * 0.5:
+            warnings.append(f"环比骤降:{prev['items_count']} → {count}(跌幅超 50%)")
     if warnings:
         message = ";".join(warnings)
         log_run(conn, source, "ok", started, new_jobs=new_jobs,
-                new_posts=new_posts, message=message)
+                new_posts=new_posts, items_count=count, message=message)
         print(f"   [WARN] {message}")
     else:
-        log_run(conn, source, "ok", started, new_jobs=new_jobs, new_posts=new_posts)
+        log_run(conn, source, "ok", started, new_jobs=new_jobs,
+                new_posts=new_posts, items_count=count)
 
 
-def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None) -> int:
+def _archive_one(conn, source: str) -> None:
+    """单源抓取成功后只归档该源(评审三 #3):失败的源本轮没有新数据
+    补回,归档它的旧条目会造成空窗。"""
+    archived = archive_stale(conn, config.FRESH_DAYS, sources=[source])
+    if archived:
+        print(f"   归档 {archived} 条超 {config.FRESH_DAYS} 天未更新的记录")
+
+
+def _enrich_details(conn, limit: int | None = None) -> None:
+    """低频抓取面经详情页正文(评审三 #4):列表预览只有 ~130 字,
+    "全文检索"要名副其实就得抓详情;每天每轮限量,robots 检查在 fetcher 内。"""
+    from .crawlers.nowcoder_posts import enrich_details
+    done = enrich_details(conn, limit=limit or config.DETAILS_PER_RUN)
+    if done:
+        print(f"   已补抓 {done} 条面经详情页全文")
+
+
+def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None,
+              conn=None) -> int:
     """抓取全部/指定源并入库。返回进程退出码。
 
     失败判定(用于阻止 CI 部署旧快照):
     - 任一源抛异常记为失败;全部源都失败,或合计抓到 0 条,返回 1
     - 部分源失败但其余正常:返回 0,保证单源故障不拖垮整站更新
+    外部传入 conn 时不负责关闭(测试复用同一连接)。
     """
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -70,10 +90,8 @@ def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None) -> int:
         "shixiseng": fetch_shixiseng_jobs,
         "nowcoder-posts": fetch_nowcoder_posts,
     }
-    conn = connect()
-    archived = archive_stale(conn, config.FRESH_DAYS, sources=names)
-    if archived:
-        print(f"== 归档 {archived} 条超 {config.FRESH_DAYS} 天未更新的记录(仅本次源: {names}) ==")
+    own_conn = conn is None
+    conn = conn or connect()
     outcomes: list[tuple[str, str, int]] = []  # (源, ok/error, 条数)
     for name in names:
         started = now()
@@ -86,6 +104,8 @@ def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None) -> int:
                 outcomes.append((name, "ok", count))
                 print(f"   新增 {new} 条面经(抓到 {count} 条)")
                 _warn_if_drop(conn, name, count, started, new_posts=new)
+                _enrich_details(conn)
+                _archive_one(conn, name)
             else:
                 jobs = fetchers[name]()
                 new = save_jobs(conn, jobs)
@@ -93,11 +113,13 @@ def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None) -> int:
                 outcomes.append((name, "ok", count))
                 print(f"   新增 {new} 条岗位(抓到 {count} 条)")
                 _warn_if_drop(conn, name, count, started, new_jobs=new)
+                _archive_one(conn, name)
         except Exception as exc:
             log_run(conn, name, "error", started, message=str(exc)[:500])
             print(f"   失败:{exc}")
             outcomes.append((name, "error", 0))
-    conn.close()
+    if own_conn:
+        conn.close()
 
     failed = [n for n, status, _ in outcomes if status == "error"]
     total_items = sum(count for _, status, count in outcomes if status == "ok")

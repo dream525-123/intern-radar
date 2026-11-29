@@ -10,10 +10,10 @@
 import json
 import logging
 import sqlite3
-from datetime import datetime
 from pathlib import Path
 
 from . import config
+from .db import now
 
 log = logging.getLogger("intern-radar")
 
@@ -44,7 +44,7 @@ def export_snapshot(db_path: Path = config.DB_PATH) -> Path:
         conn.close()
 
     payload = {
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": now(),  # 与库内时间戳同为 UTC(评审三小项)
         "stats": stats,
         "jobs": jobs,
         "posts": posts,

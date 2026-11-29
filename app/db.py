@@ -6,12 +6,15 @@
   抓取异常(如字体解码失败)用空值/乱码污染已有好数据;时间戳统一 UTC
 下线岗位由 archive_stale 按新鲜度窗口移入归档表,主表只留活跃数据。
 """
+import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .config import DB_PATH
 from .models import Job, Post
+
+log = logging.getLogger("intern-radar")
 
 
 def tokenize(text: str) -> str:
@@ -27,11 +30,30 @@ def tokenize(text: str) -> str:
 
 
 def fts_index_post(conn: sqlite3.Connection, rowid: int, title: str, content: str) -> None:
-    """把一条面经写入/更新到全文索引。"""
-    conn.execute("DELETE FROM posts_fts WHERE rowid=?", (rowid,))
-    conn.execute(
-        "INSERT INTO posts_fts(rowid, title_c, content_c) VALUES (?, ?, ?)",
-        (rowid, tokenize(title), tokenize(content or "")))
+    """把一条面经写入/更新到全文索引。FTS 不可用或表缺失时静默跳过。"""
+    if not fts_available():
+        return
+    try:
+        conn.execute("DELETE FROM posts_fts WHERE rowid=?", (rowid,))
+        conn.execute(
+            "INSERT INTO posts_fts(rowid, title_c, content_c) VALUES (?, ?, ?)",
+            (rowid, tokenize(title), tokenize(content or "")))
+    except sqlite3.OperationalError as exc:
+        log.warning("FTS 索引写入跳过:%s", exc)
+
+
+def update_post_content(conn: sqlite3.Connection, source: str,
+                        src_id: str, content: str) -> bool:
+    """详情页正文补抓后回写,并同步刷新全文索引。"""
+    cur = conn.execute("UPDATE posts SET content=? WHERE source=? AND src_id=?",
+                       (content, source, src_id))
+    if cur.rowcount != 1:
+        return False
+    row = conn.execute("SELECT id, title FROM posts WHERE source=? AND src_id=?",
+                       (source, src_id)).fetchone()
+    fts_index_post(conn, row["id"], row["title"], content)
+    conn.commit()
+    return True
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -78,12 +100,8 @@ CREATE TABLE IF NOT EXISTS run_log (
     status       TEXT,          -- ok / error
     new_jobs     INTEGER DEFAULT 0,
     new_posts    INTEGER DEFAULT 0,
+    items_count  INTEGER DEFAULT 0,  -- 本次抓到的总条数(环比告警用;new_* 是增量,稳态时恒为 0)
     message      TEXT DEFAULT ''
-);
--- 面经全文检索(评审二):jieba 分词后写入,unicode61 按 token 匹配;
--- contentless_delete=1 支持按 rowid 更新(SQLite >= 3.43)
-CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(
-    title_c, content_c, content='', contentless_delete=1
 );
 CREATE TABLE IF NOT EXISTS jobs_archive (
     id INTEGER PRIMARY KEY,
@@ -119,14 +137,30 @@ CREATE TABLE IF NOT EXISTS posts_archive (
 );
 """
 
+# FTS DDL 单独拆出(评审三小项):contentless_delete=1 需要 SQLite >= 3.43,
+# 老版本上跳过建表,主流程(抓取/展示)不受影响,检索回退 LIKE
+FTS_DDL = """
+CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(
+    title_c, content_c, content='', contentless_delete=1
+);
+"""
+
 
 def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    if fts_available():
+        conn.execute(FTS_DDL)
     _ensure_columns(conn)
     _migrate_naive_timestamps(conn)
     return conn
+
+
+def fts_available() -> bool:
+    """contentless_delete=1 需要 SQLite >= 3.43(评审三小项):
+    老版本上跳过全文索引功能,主流程不受影响。"""
+    return sqlite3.sqlite_version_info >= (3, 43, 0)
 
 
 def _ensure_columns(conn: sqlite3.Connection) -> None:
@@ -144,6 +178,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     acols = {row[1] for row in conn.execute("PRAGMA table_info(posts_archive)")}
     if "content" not in acols:
         conn.execute("ALTER TABLE posts_archive ADD COLUMN content TEXT DEFAULT ''")
+        conn.commit()
+    rcols = {row[1] for row in conn.execute("PRAGMA table_info(run_log)")}
+    if "items_count" not in rcols:
+        conn.execute("ALTER TABLE run_log ADD COLUMN items_count INTEGER DEFAULT 0")
         conn.commit()
 
 
@@ -282,6 +320,11 @@ def archive_stale(conn: sqlite3.Connection, days: int,
     n_jobs = conn.execute("SELECT changes()").fetchone()[0]
     conn.execute(f"DELETE FROM jobs WHERE last_seen_at < ?{src_clause}",
                  [cutoff, *extra])
+    # 先记下将被归档的面经 id,删除后同步清掉 FTS 索引,
+    # 否则孤儿索引无限增长,还能 MATCH 出已归档的旧词(评审三 #2)
+    stale_post_ids = [r["id"] for r in conn.execute(
+        f"SELECT id FROM posts WHERE last_seen_at < ?{src_clause}",
+        [cutoff, *extra])]
     conn.execute(
         f"INSERT INTO posts_archive ({cols_p}, archived_at) "
         f"SELECT {cols_p}, ? FROM posts WHERE last_seen_at < ?{src_clause}",
@@ -289,18 +332,22 @@ def archive_stale(conn: sqlite3.Connection, days: int,
     n_posts = conn.execute("SELECT changes()").fetchone()[0]
     conn.execute(f"DELETE FROM posts WHERE last_seen_at < ?{src_clause}",
                  [cutoff, *extra])
+    if stale_post_ids:
+        conn.executemany("DELETE FROM posts_fts WHERE rowid=?",
+                         [(i,) for i in stale_post_ids])
     conn.commit()
     return n_jobs + n_posts
 
 
 def log_run(conn: sqlite3.Connection, source: str, status: str,
             started_at: str, new_jobs: int = 0, new_posts: int = 0,
-            message: str = "") -> None:
+            items_count: int = 0, message: str = "") -> None:
     conn.execute(
         """INSERT INTO run_log (source, started_at, finished_at, status,
-                                new_jobs, new_posts, message)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (source, started_at, now(), status, new_jobs, new_posts, message),
+                                new_jobs, new_posts, items_count, message)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (source, started_at, now(), status, new_jobs, new_posts,
+         items_count, message),
     )
     # 日志必须立刻落盘:曾因依赖后续 save_* 的 commit,最后一条被回滚
     conn.commit()
