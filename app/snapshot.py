@@ -26,13 +26,14 @@ def export_snapshot(db_path: Path = config.DB_PATH) -> Path:
     conn.row_factory = sqlite3.Row
     try:
         jobs = [dict(r) for r in conn.execute(
-            "SELECT source, src_id, title, company, city, salary, days_per_week,"
-            "       duration, tags, url, first_seen_at"
+            "SELECT source, src_id, title, company, city, salary, salary_min,"
+            "       salary_max, salary_period, days_per_week, duration, tags,"
+            "       url, first_seen_at"
             " FROM jobs ORDER BY last_seen_at DESC, id DESC LIMIT ?",
             (JOBS_LIMIT,))]
         posts = [dict(r) for r in conn.execute(
             "SELECT source, src_id, title, company, category, author,"
-            "       excerpt, publish_time, url, first_seen_at"
+            "       excerpt, content, publish_time, url, first_seen_at"
             " FROM posts ORDER BY last_seen_at DESC, id DESC LIMIT ?",
             (POSTS_LIMIT,))]
         stats = {

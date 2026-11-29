@@ -16,6 +16,9 @@ class Job:
     company: str = ""
     city: str = ""
     salary: str = ""       # 解码后的显示文本,如 "300-500元/天"
+    salary_min: int | None = None   # 结构化薪资(评审二:城市×方向统计的地基)
+    salary_max: int | None = None
+    salary_period: str = ""  # 天 / 周 / 月 / 小时
     days_per_week: str = ""  # 如 "5天/周"
     duration: str = ""     # 如 "实习3个月" / "最少3个月"
     tags: tuple[str, ...] = ()  # 方向标签,由 pipeline 归类

@@ -13,6 +13,26 @@ from pathlib import Path
 from .config import DB_PATH
 from .models import Job, Post
 
+
+def tokenize(text: str) -> str:
+    """jieba 搜索模式分词,空格分隔供 FTS5 unicode61 匹配。
+
+    jieba 缺失时退化为原文(ASCII 词仍可检索,中文退化为整段匹配)。
+    """
+    try:
+        import jieba
+        return " ".join(tok for tok in jieba.cut_for_search(text or "") if tok.strip())
+    except ImportError:
+        return text or ""
+
+
+def fts_index_post(conn: sqlite3.Connection, rowid: int, title: str, content: str) -> None:
+    """把一条面经写入/更新到全文索引。"""
+    conn.execute("DELETE FROM posts_fts WHERE rowid=?", (rowid,))
+    conn.execute(
+        "INSERT INTO posts_fts(rowid, title_c, content_c) VALUES (?, ?, ?)",
+        (rowid, tokenize(title), tokenize(content or "")))
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
@@ -22,6 +42,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     company      TEXT DEFAULT '',
     city         TEXT DEFAULT '',
     salary       TEXT DEFAULT '',
+    salary_min   INTEGER,
+    salary_max   INTEGER,
+    salary_period TEXT DEFAULT '',
     days_per_week TEXT DEFAULT '',
     duration     TEXT DEFAULT '',
     tags         TEXT DEFAULT '',
@@ -56,6 +79,11 @@ CREATE TABLE IF NOT EXISTS run_log (
     new_jobs     INTEGER DEFAULT 0,
     new_posts    INTEGER DEFAULT 0,
     message      TEXT DEFAULT ''
+);
+-- 面经全文检索(评审二):jieba 分词后写入,unicode61 按 token 匹配;
+-- contentless_delete=1 支持按 rowid 更新(SQLite >= 3.43)
+CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(
+    title_c, content_c, content='', contentless_delete=1
 );
 CREATE TABLE IF NOT EXISTS jobs_archive (
     id INTEGER PRIMARY KEY,
@@ -96,8 +124,27 @@ def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _ensure_columns(conn)
     _migrate_naive_timestamps(conn)
     return conn
+
+
+def _ensure_columns(conn: sqlite3.Connection) -> None:
+    """老库补列(ALTER 幂等):新代码的列在旧库(CI 缓存/本地旧文件)上要先建。"""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+    if "salary_min" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN salary_min INTEGER")
+        conn.execute("ALTER TABLE jobs ADD COLUMN salary_max INTEGER")
+        conn.execute("ALTER TABLE jobs ADD COLUMN salary_period TEXT DEFAULT ''")
+        conn.commit()
+    pcols = {row[1] for row in conn.execute("PRAGMA table_info(posts)")}
+    if "content" not in pcols:
+        conn.execute("ALTER TABLE posts ADD COLUMN content TEXT DEFAULT ''")
+        conn.commit()
+    acols = {row[1] for row in conn.execute("PRAGMA table_info(posts_archive)")}
+    if "content" not in acols:
+        conn.execute("ALTER TABLE posts_archive ADD COLUMN content TEXT DEFAULT ''")
+        conn.commit()
 
 
 def _migrate_naive_timestamps(conn: sqlite3.Connection) -> None:
@@ -139,10 +186,12 @@ def upsert_job(conn: sqlite3.Connection, job: Job) -> bool:
     ts = now()
     cur = conn.execute(
         """INSERT OR IGNORE INTO jobs
-           (source, src_id, title, company, city, salary, days_per_week,
-            duration, tags, url, first_seen_at, last_seen_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           (source, src_id, title, company, city, salary, salary_min,
+            salary_max, salary_period, days_per_week, duration, tags,
+            url, first_seen_at, last_seen_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (job.source, job.src_id, job.title, job.company, job.city, job.salary,
+         job.salary_min, job.salary_max, job.salary_period,
          job.days_per_week, job.duration, ",".join(job.tags), job.url, ts, ts),
     )
     if cur.rowcount == 1:
@@ -153,13 +202,18 @@ def upsert_job(conn: sqlite3.Connection, job: Job) -> bool:
                company=COALESCE(NULLIF(?, ''), company),
                city=COALESCE(NULLIF(?, ''), city),
                salary=COALESCE(NULLIF(?, ''), salary),
+               salary_min=COALESCE(?, salary_min),
+               salary_max=COALESCE(?, salary_max),
+               salary_period=COALESCE(NULLIF(?, ''), salary_period),
                days_per_week=COALESCE(NULLIF(?, ''), days_per_week),
                duration=COALESCE(NULLIF(?, ''), duration),
                tags=COALESCE(NULLIF(?, ''), tags),
                last_seen_at=?
            WHERE source=? AND src_id=?""",
-        (job.title, job.company, job.city, job.salary, job.days_per_week,
-         job.duration, ",".join(job.tags), ts, job.source, job.src_id),
+        (job.title, job.company, job.city, job.salary,
+         job.salary_min, job.salary_max, job.salary_period,
+         job.days_per_week, job.duration, ",".join(job.tags), ts,
+         job.source, job.src_id),
     )
     return False
 
@@ -176,6 +230,7 @@ def upsert_post(conn: sqlite3.Connection, post: Post) -> bool:
          post.url, ts, ts),
     )
     if cur.rowcount == 1:
+        fts_index_post(conn, cur.lastrowid, post.title, post.content)
         return True
     conn.execute(
         """UPDATE posts
@@ -191,6 +246,11 @@ def upsert_post(conn: sqlite3.Connection, post: Post) -> bool:
         (post.title, post.author, post.category, post.company, post.excerpt,
          post.content, post.publish_time, ts, post.source, post.src_id),
     )
+    row = conn.execute(
+        "SELECT id, title, content FROM posts WHERE source=? AND src_id=?",
+        (post.source, post.src_id)).fetchone()
+    if row is not None:
+        fts_index_post(conn, row["id"], row["title"], row["content"])
     return False
 
 

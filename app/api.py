@@ -2,6 +2,7 @@
 
 查询都走同一个 SQLite 文件,连接按请求开关(SQLite 单写多读,量级足够)。
 """
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -128,6 +129,14 @@ def api_jobs(q: str = "", city: str = "", tag: str = "", source: str = "",
 @app.get("/api/v1/posts")
 def api_posts(q: str = "", source: str = "",
               page: int = Query(1, ge=1), per_page: int = Query(30, ge=1, le=100)):
+    # 有关键词时优先走 FTS5 全文检索(标题+正文,分词匹配);失败回退 LIKE
+    if q:
+        match = _fts_match(q)
+        if match:
+            try:
+                return _fts_posts_query(match, source, page, per_page)
+            except sqlite3.OperationalError:
+                pass  # FTS 表异常时退回 LIKE
     where, args = _build_filters([
         ("title", "like_pair", q),
         ("source", "eq", source),
@@ -136,6 +145,48 @@ def api_posts(q: str = "", source: str = "",
                             page, per_page)
     return {"total": total, "page": page,
             "items": [dict(r) for r in rows]}
+
+
+def _fts_match(query: str) -> str:
+    """把用户输入清洗成分词后的 FTS MATCH 串。"""
+    from .db import tokenize
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff]+", " ", query).strip()
+    return tokenize(cleaned) if cleaned else ""
+
+
+def _fts_posts_query(match: str, source: str, page: int, per_page: int):
+    where, args = "", []
+    if source:
+        where = " WHERE p.source = ?"
+        args.append(source)
+    conn = get_conn()
+    try:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM posts_fts f JOIN posts p ON p.id = f.rowid "
+            f"WHERE posts_fts MATCH ?{where}",
+            [match, *args]).fetchone()[0]
+        rows = conn.execute(
+            "SELECT p.* FROM posts_fts f JOIN posts p ON p.id = f.rowid "
+            f"WHERE posts_fts MATCH ?{where} "
+            "ORDER BY rank LIMIT ? OFFSET ?",
+            [match, *args, per_page, (page - 1) * per_page]).fetchall()
+        return {"total": total, "page": page, "items": [dict(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.get("/api/v1/runs")
+def api_runs(limit: int = Query(50, ge=1, le=200)):
+    """抓取运行历史(可观测性):新增趋势、失败原因一目了然。"""
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT source, status, started_at, finished_at, new_jobs,"
+            "       new_posts, message FROM run_log ORDER BY id DESC LIMIT ?",
+            (limit,)).fetchall()
+        return {"items": [dict(r) for r in rows]}
+    finally:
+        conn.close()
 
 
 @app.get("/api/v1/stats")

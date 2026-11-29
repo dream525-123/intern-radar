@@ -68,6 +68,29 @@ def clean_text(text: str | None) -> str:
     return _WS.sub(" ", _PUA_RE.sub("", text)).strip()
 
 
+_SALARY_RANGE = re.compile(r"(\d+)\s*[-~至]\s*(\d+)\s*元?\s*/\s*(天|日|周|月|小时)")
+_SALARY_SINGLE = re.compile(r"(\d+)\s*元?\s*/\s*(天|日|周|月|小时)")
+_PERIOD_NORMALIZE = {"日": "天"}
+
+
+def parse_salary(text: str):
+    """把薪资文本解析成 (min, max, 周期);面议或解析不出返回 None。
+
+    支持 "300-500/天"、"200-500元/天"、"100/天" 等形式。
+    """
+    if not text or "面议" in text:
+        return None
+    m = _SALARY_RANGE.search(text)
+    if m:
+        lo, hi, period = int(m.group(1)), int(m.group(2)), m.group(3)
+        return lo, max(lo, hi), _PERIOD_NORMALIZE.get(period, period)
+    m = _SALARY_SINGLE.search(text)
+    if m:
+        val, period = int(m.group(1)), m.group(2)
+        return val, val, _PERIOD_NORMALIZE.get(period, period)
+    return None
+
+
 def classify(title: str) -> tuple[str, ...]:
     """按关键词给岗位打方向标签。
 
@@ -101,6 +124,9 @@ def save_jobs(conn, jobs: list[Job]) -> int:
         if not job.title or not job.src_id:
             continue  # 关键字段缺失直接丢弃,防止脏数据入库
         job.tags = classify(job.title)
+        parsed = parse_salary(job.salary)
+        if parsed:
+            job.salary_min, job.salary_max, job.salary_period = parsed
         new += upsert_job(conn, job)
     conn.commit()
     return new

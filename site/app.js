@@ -48,7 +48,8 @@ function writeStateToUrl() {
   if (state.pq) q.set("pq", state.pq);
   if (state.pp > 1) q.set("ppage", state.pp);
   const qs = q.toString();
-  history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
+  // pushState 而非 replaceState:浏览器后退可以逐步回退筛选(评审二)
+  history.pushState(null, "", location.pathname + (qs ? "?" + qs : ""));
 }
 
 function pagerHtml(page, pages, param) {
@@ -69,6 +70,12 @@ function renderJobs() {
     (!state.jsource || j.source === state.jsource));
 
   $("job-total").textContent = `共 ${all.length} 条`;
+  // 薪资速览:筛选结果里结构化日薪的平均值(周期非"天"的岗位不参与)
+  const daily = all.filter((j) => j.salary_period === "天" && j.salary_max);
+  $("job-avg").textContent = daily.length >= 3
+    ? `平均 ${Math.round(daily.reduce((s, j) =>
+        s + ((j.salary_min || j.salary_max) + j.salary_max) / 2, 0) / daily.length)} 元/天(${daily.length} 条)`
+    : "";
   const pages = Math.max(1, Math.ceil(all.length / PER_PAGE));
   state.jp = Math.min(state.jp, pages);
   const rows = all.slice((state.jp - 1) * PER_PAGE, state.jp * PER_PAGE);
@@ -95,8 +102,10 @@ function renderJobs() {
 
 function renderPosts() {
   const kw = state.pq.trim().toLowerCase();
+  // 全文检索:标题/公司/摘要/正文都在搜索范围内(评审二:FTS5 同款语义)
   const all = DATA.posts.filter((p) =>
-    !kw || ((p.title + " " + (p.company || "")).toLowerCase() + " " + p.excerpt.toLowerCase()).includes(kw));
+    !kw || ((p.title + " " + (p.company || "")).toLowerCase() + " "
+      + (p.excerpt || "").toLowerCase() + " " + (p.content || "").toLowerCase()).includes(kw));
   $("post-total").textContent = `共 ${all.length} 条`;
   const pages = Math.max(1, Math.ceil(all.length / PER_PAGE));
   state.pp = Math.min(state.pp, pages);
@@ -129,11 +138,16 @@ function applyStateToControls() {
   $("tab-posts").hidden = state.tab !== "posts";
 }
 
-function renderAll() {
+function renderAll(pushUrl) {
   applyStateToControls();
-  writeStateToUrl();
+  if (pushUrl !== false) writeStateToUrl();  // popstate 回退时不重复入栈
   if (DATA) { renderJobs(); renderPosts(); }
 }
+
+window.addEventListener("popstate", () => {
+  readStateFromUrl();
+  renderAll(false);
+});
 
 function showError(message) {
   $("meta-line").innerHTML =
