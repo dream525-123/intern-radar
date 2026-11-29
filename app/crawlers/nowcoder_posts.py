@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import parsel
 
 from .. import config
-from ..db import update_post_content
+from ..db import mark_detail_empty, update_post_content
 from ..models import Post
 from ..pipeline import clean_text
 from .base import HttpFetcher
@@ -169,15 +169,17 @@ def fetch_detail_text(fetcher: HttpFetcher | None, post_id: str) -> str | None:
 
 
 def enrich_details(conn, limit: int = 5) -> int:
-    """为列表预览过短的面经补抓详情页正文,并刷新全文索引。
+    """为还没补抓过详情的面经抓取正文,并刷新全文索引。
 
-    每轮限量(默认 5 条)+ 每请求限速,增量补齐存量。
+    按状态筛选(detail_status=''),每条只试一次:即使详情正文
+    本身短于预览阈值,也标记完成,绝不做重复请求(评审四 #2)。
+    每轮限量 + 每请求限速,增量补齐存量。
     """
     rows = conn.execute(
         """SELECT source, src_id FROM posts
-           WHERE source='nowcoder' AND length(content) < ?
+           WHERE source='nowcoder' AND detail_status=''
            ORDER BY last_seen_at DESC LIMIT ?""",
-        (config.DETAIL_MIN_CHARS, limit)).fetchall()
+        (limit,)).fetchall()
     fetcher = HttpFetcher(sample_prefix="nowcoder")
     done = 0
     for row in rows:
@@ -185,6 +187,8 @@ def enrich_details(conn, limit: int = 5) -> int:
         if text:
             update_post_content(conn, row["source"], row["src_id"], text)
             done += 1
+        else:
+            mark_detail_empty(conn, row["source"], row["src_id"])
     return done
 
 

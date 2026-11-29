@@ -218,9 +218,12 @@ async function loadData() {
     const resp = await fetch("data.json");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     DATA = await resp.json();
-    const genAt = (DATA.generated_at || "").replace("T", " ");
+    // 快照时间(UTC)转北京时间展示,对中文访客更直观(评审四 #5)
+    const genDate = new Date((DATA.generated_at || "").replace(" ", "T"));
+    const genAt = isNaN(genDate) ? (DATA.generated_at || "")
+      : genDate.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
     $("meta-line").textContent =
-      `岗位 ${DATA.stats.jobs_total} 条 · 面经 ${DATA.stats.posts_total} 条 · 快照生成于 ${genAt}(Actions 每日自动更新)`;
+      `岗位 ${DATA.stats.jobs_total} 条 · 面经 ${DATA.stats.posts_total} 条 · 快照生成于 ${genAt}(北京时间,Actions 每日自动更新)`;
     const cities = [...new Set(DATA.jobs.map((j) => j.city).filter(Boolean))].sort();
     $("job-city").insertAdjacentHTML("beforeend",
       cities.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join(""));

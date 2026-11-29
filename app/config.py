@@ -58,6 +58,10 @@ MIN_ITEMS_PER_SOURCE = {
 DETAILS_PER_RUN = 5      # 每轮补抓的面经详情页数量(低频,详情页才是全文)
 SITE_URL = "https://dream525-123.github.io/intern-radar/"  # RSS 用绝对地址
 
+# 关键词订阅推送(可选,默认休眠):见 app/notify.py 的配置说明。
+# 环境变量 NOTIFY_KEYWORDS 优先于这里的关键词列表。
+NOTIFY_KEYWORDS: list[str] = []
+
 # —— 展示 ——
 EXCERPT_LEN = 80         # 面经摘要截取长度
 CONTENT_LEN = 2000       # 面经全文入库截取长度(供全文检索)

@@ -123,6 +123,57 @@ def test_enrich_details_updates_content(conn, monkeypatch):
     assert "补抓的详情正文" in row["content"]
 
 
+# ---------- 评审四 #2:详情补抓不重复 ----------
+
+def test_short_detail_never_refetched(conn, monkeypatch):
+    """详情正文本身就短于阈值时,按状态标记完成,不再每轮重复请求。"""
+    save_posts(conn, [Post(source="nowcoder", src_id="1", title="面经",
+                           url="https://x/1", content="预览文字")])
+    calls = []
+    monkeypatch.setattr("app.crawlers.nowcoder_posts.fetch_detail_text",
+                        lambda fetcher, pid: calls.append(pid) or "很短的正文")
+    from app.crawlers.nowcoder_posts import enrich_details
+    assert enrich_details(conn, limit=5) == 1
+    assert enrich_details(conn, limit=5) == 0  # 第二轮零请求
+    assert calls == ["1"]
+    row = conn.execute("SELECT detail_status FROM posts").fetchone()
+    assert row["detail_status"] == "ok"
+
+
+def test_failed_detail_marked_empty(conn, monkeypatch):
+    save_posts(conn, [Post(source="nowcoder", src_id="1", title="面经",
+                           url="https://x/1", content="预览文字")])
+    monkeypatch.setattr("app.crawlers.nowcoder_posts.fetch_detail_text",
+                        lambda fetcher, pid: None)
+    from app.crawlers.nowcoder_posts import enrich_details
+    assert enrich_details(conn, limit=5) == 0
+    row = conn.execute("SELECT detail_status, detail_fetched_at FROM posts").fetchone()
+    assert row["detail_status"] == "empty" and row["detail_fetched_at"]
+
+
+# ---------- 评审四:订阅推送 ----------
+
+def test_notify_matches_and_webhook(conn, monkeypatch):
+    from app import notify
+    save_jobs(conn, [Job(source="t", src_id="1", title="Java实习生",
+                         url="https://x/1", city="上海", salary="300/天"),
+                     Job(source="t", src_id="2", title="行政前台",
+                         url="https://x/2")])
+    monkeypatch.setenv("NOTIFY_KEYWORDS", "java")
+    monkeypatch.setenv("NOTIFY_WECHAT_WEBHOOK", "https://example.com/hook")
+    sent = []
+    monkeypatch.setattr(notify, "_post_wechat",
+                        lambda webhook, content: sent.append(content) or True)
+    assert notify.notify_new_matches(conn) == 1
+    assert "Java实习生" in sent[0] and "行政前台" not in sent[0]
+
+
+def test_notify_dormant_without_keywords(conn, monkeypatch):
+    from app import notify
+    monkeypatch.delenv("NOTIFY_KEYWORDS", raising=False)
+    assert notify.notify_new_matches(conn) == 0  # 未配置关键词,完全休眠
+
+
 # ---------- 小项:快照时间 UTC ----------
 
 def test_snapshot_generated_at_utc(tmp_path):

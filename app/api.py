@@ -182,7 +182,8 @@ def api_runs(limit: int = Query(50, ge=1, le=200)):
     try:
         rows = conn.execute(
             "SELECT source, status, started_at, finished_at, new_jobs,"
-            "       new_posts, message FROM run_log ORDER BY id DESC LIMIT ?",
+            "       new_posts, items_count, message"
+            " FROM run_log ORDER BY id DESC LIMIT ?",
             (limit,)).fetchall()
         return {"items": [dict(r) for r in rows]}
     finally:

@@ -44,9 +44,16 @@ def fts_index_post(conn: sqlite3.Connection, rowid: int, title: str, content: st
 
 def update_post_content(conn: sqlite3.Connection, source: str,
                         src_id: str, content: str) -> bool:
-    """详情页正文补抓后回写,并同步刷新全文索引。"""
-    cur = conn.execute("UPDATE posts SET content=? WHERE source=? AND src_id=?",
-                       (content, source, src_id))
+    """详情页正文补抓后回写,标记状态并同步刷新全文索引。
+
+    detail_status='ok' 确保这条面经不会被下一轮再次补抓,
+    即使详情正文本身短于预览阈值(评审四 #2)。
+    """
+    cur = conn.execute(
+        """UPDATE posts
+           SET content=?, detail_status='ok', detail_fetched_at=?
+           WHERE source=? AND src_id=?""",
+        (content, now(), source, src_id))
     if cur.rowcount != 1:
         return False
     row = conn.execute("SELECT id, title FROM posts WHERE source=? AND src_id=?",
@@ -54,6 +61,15 @@ def update_post_content(conn: sqlite3.Connection, source: str,
     fts_index_post(conn, row["id"], row["title"], content)
     conn.commit()
     return True
+
+
+def mark_detail_empty(conn: sqlite3.Connection, source: str, src_id: str) -> None:
+    """详情页没有可用正文(帖子已删/页面异常)也记录状态,避免每轮重试。"""
+    conn.execute(
+        """UPDATE posts SET detail_status='empty', detail_fetched_at=?
+           WHERE source=? AND src_id=?""",
+        (now(), source, src_id))
+    conn.commit()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -86,6 +102,8 @@ CREATE TABLE IF NOT EXISTS posts (
     company      TEXT DEFAULT '',
     excerpt      TEXT DEFAULT '',
     content      TEXT DEFAULT '',
+    detail_status TEXT DEFAULT '',   -- ''未尝试 / ok 已补抓 / empty 详情无正文
+    detail_fetched_at TEXT DEFAULT '', -- 补抓时间,防止每轮重复抓(评审四 #2)
     publish_time TEXT DEFAULT '',
     url          TEXT NOT NULL,
     first_seen_at TEXT NOT NULL,
@@ -174,6 +192,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     pcols = {row[1] for row in conn.execute("PRAGMA table_info(posts)")}
     if "content" not in pcols:
         conn.execute("ALTER TABLE posts ADD COLUMN content TEXT DEFAULT ''")
+        conn.commit()
+    if "detail_status" not in pcols:
+        conn.execute("ALTER TABLE posts ADD COLUMN detail_status TEXT DEFAULT ''")
+        conn.execute("ALTER TABLE posts ADD COLUMN detail_fetched_at TEXT DEFAULT ''")
         conn.commit()
     acols = {row[1] for row in conn.execute("PRAGMA table_info(posts_archive)")}
     if "content" not in acols:
@@ -332,7 +354,8 @@ def archive_stale(conn: sqlite3.Connection, days: int,
     n_posts = conn.execute("SELECT changes()").fetchone()[0]
     conn.execute(f"DELETE FROM posts WHERE last_seen_at < ?{src_clause}",
                  [cutoff, *extra])
-    if stale_post_ids:
+    if stale_post_ids and fts_available():
+        # FTS 未启用(<3.43)时表不存在,清理跳过(评审四 #1)
         conn.executemany("DELETE FROM posts_fts WHERE rowid=?",
                          [(i,) for i in stale_post_ids])
     conn.commit()

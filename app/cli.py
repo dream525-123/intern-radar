@@ -118,6 +118,17 @@ def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None,
             log_run(conn, name, "error", started, message=str(exc)[:500])
             print(f"   失败:{exc}")
             outcomes.append((name, "error", 0))
+
+    if any(status == "ok" for _, status, _ in outcomes):
+        try:
+            from .notify import notify_new_matches
+            sent = notify_new_matches(conn)
+            if sent:
+                print(f"== 订阅推送:已通过 {sent} 个渠道发送 ==")
+        except Exception as exc:
+            # 推送是附加能力,任何失败都不影响抓取与部署主流程
+            print(f"   [WARN] 订阅推送失败(不影响抓取):{exc}")
+
     if own_conn:
         conn.close()
 

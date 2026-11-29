@@ -93,11 +93,19 @@ def _write_feed(posts: list[dict], out_path: Path) -> Path:
     path = out_path / "feed.xml"
     items = []
     for p in posts[:FEED_SIZE]:
-        dt = (p.get("publish_time") or p.get("first_seen_at") or "").strip()
-        try:
-            pub_date = format_datetime(datetime.fromisoformat(dt)
-                                       if dt else datetime.now(timezone.utc))
-        except ValueError:
+        # 日期回退链(评审四 #4):发布时间 → 收录时间 → 现在;
+        # 回退成"现在"会让阅读器反复把旧帖当新帖,只做最后兜底
+        pub_date = None
+        for cand in (p.get("publish_time"), p.get("first_seen_at")):
+            dt = (cand or "").strip()
+            if not dt:
+                continue
+            try:
+                pub_date = format_datetime(datetime.fromisoformat(dt))
+                break
+            except ValueError:
+                continue
+        if pub_date is None:
             pub_date = format_datetime(datetime.now(timezone.utc))
         items.append(
             "<item>"
