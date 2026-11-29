@@ -102,14 +102,24 @@ def _mark_notified(conn, mark_col: str, matches: list[dict]) -> None:
 
 
 def _post_wechat(webhook: str, content: str) -> bool:
-    """企业微信群机器人。失败只记日志,不影响抓取主流程。"""
+    """企业微信群机器人。失败只记日志,不影响抓取主流程。
+
+    注意(评审七 #1):机器人对参数错误/webhook 失效也常返回 HTTP 200,
+    真实成败要看 JSON 里的 errcode 是否为 0——只看状态码会把失败当
+    成功,导致订阅错误打标(永久漏收)、告警假送达。
+    """
     try:
         resp = httpx.post(webhook, timeout=10,
                           json={"msgtype": "markdown",
                                 "markdown": {"content": content[:4000]}})
-        if resp.status_code == 200:
-            return True
-        log.warning("企业微信推送失败 HTTP %s:%s", resp.status_code, resp.text[:200])
+        if resp.status_code != 200:
+            log.warning("企业微信推送失败 HTTP %s:%s", resp.status_code, resp.text[:200])
+            return False
+        errcode = resp.json().get("errcode", -1)
+        if errcode != 0:
+            log.warning("企业微信推送被拒 errcode=%s:%s", errcode, resp.text[:200])
+            return False
+        return True
     except Exception as exc:
         log.warning("企业微信推送异常:%s", exc)
     return False

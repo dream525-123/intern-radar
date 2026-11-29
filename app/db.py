@@ -217,6 +217,17 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     if "dedup_key" not in jcols:
         conn.execute("ALTER TABLE jobs ADD COLUMN dedup_key TEXT DEFAULT ''")
         conn.commit()
+    if "notified_at" in jcols:
+        # 一次性回填(评审七 #2):旧库通过 notified_at 打过标的岗位,
+        # 新渠道列若仍是空会被当成"未推送"再推一遍。幂等:回填后
+        # 两列与 notified_at 相同,重复执行无副作用。
+        cur = conn.execute(
+            """UPDATE jobs
+               SET notified_wechat = notified_at, notified_email = notified_at
+               WHERE notified_at != ''
+                 AND notified_wechat = '' AND notified_email = ''""")
+        if cur.rowcount and cur.rowcount > 0:
+            conn.commit()
 
 
 def _migrate_naive_timestamps(conn: sqlite3.Connection) -> None:

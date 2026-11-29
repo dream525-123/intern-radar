@@ -10,14 +10,13 @@
 import csv
 import json
 import logging
-import sqlite3
 from datetime import datetime, timezone
 from email.utils import format_datetime
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 from . import config
-from .db import now
+from .db import connect, now
 
 log = logging.getLogger("intern-radar")
 
@@ -36,8 +35,9 @@ def export_snapshot(db_path: Path = config.DB_PATH,
     out_path = Path(out_dir) if out_dir else config.PROJECT_ROOT / "site"
     out_path.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
+    # 必须走 app.db.connect:老库的列迁移(如 dedup_key)在这里发生,
+    # 裸 sqlite3.connect 会直接 "no such column"(评审七修复的 bug)
+    conn = connect(db_path)
     try:
         jobs = [dict(r) for r in conn.execute(
             "SELECT source, src_id, title, company, city, salary, salary_min,"
@@ -74,7 +74,7 @@ def export_snapshot(db_path: Path = config.DB_PATH,
 
 CSV_HEADERS = ["source", "src_id", "title", "company", "city", "salary",
                "salary_min", "salary_max", "salary_period", "days_per_week",
-               "duration", "tags", "url", "first_seen_at"]
+               "duration", "tags", "dedup_key", "url", "first_seen_at"]
 
 
 def _write_csv(jobs: list[dict], out_path: Path) -> Path:

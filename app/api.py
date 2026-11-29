@@ -18,7 +18,7 @@ from .pipeline import DIRECTION_KEYWORDS
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(PROJECT_ROOT / "web/templates"))
 
-app = FastAPI(title="实习雷达", docs_url=None, redoc_url=None)
+app = FastAPI(title="实习雷达")  # /docs 与 /redoc 保持默认开启,作品集可演示
 app.mount("/static", StaticFiles(directory=str(PROJECT_ROOT / "web/static")),
           name="static")
 
@@ -27,9 +27,9 @@ PER_PAGE = 30
 
 
 def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(config.DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    # 走 app.db.connect 保证老库迁移(新列/FTS)一致生效
+    from .db import connect
+    return connect(config.DB_PATH)
 
 
 def escape_like(value: str) -> str:

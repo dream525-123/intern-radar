@@ -47,6 +47,17 @@ main { padding: 20px 16px 40px; }
   background: var(--accent); color: #fff; cursor: pointer; font-size: 14px;
 }
 .filter-bar .total { margin-left: auto; color: var(--muted); font-size: 13px; }
+.fav-toggle { font-size: 13px; color: #55555c; display: inline-flex; align-items: center; gap: 4px; }
+.link-btn {
+  height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: #fff; color: var(--muted); cursor: pointer; font-size: 13px;
+}
+.link-btn:hover { color: var(--accent); border-color: #c9d6ff; }
+.fav-btn {
+  background: none; border: 0; cursor: pointer; font-size: 16px;
+  color: var(--muted); padding: 0 2px; line-height: 1;
+}
+.fav-btn.on { color: #f5a623; }
 
 .card {
   background: var(--card); border: 1px solid var(--border);
@@ -54,6 +65,7 @@ main { padding: 20px 16px 40px; }
 }
 .card:hover { border-color: #c9d6ff; }
 .row-main { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.row-main-right { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .title { font-weight: 600; font-size: 16px; }
 .title:hover { color: var(--accent); }
 .salary { color: #e8590c; font-weight: 700; white-space: nowrap; }

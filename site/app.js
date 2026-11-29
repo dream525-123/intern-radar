@@ -25,7 +25,7 @@ function chip(text, cls = "chip") {
 
 let DATA = null;
 let state = { tab: "jobs", jq: "", jcity: "", jtag: "", jsource: "", jp: 1,
-              pq: "", pp: 1 };
+              pq: "", pp: 1, jfav: false };
 
 function readStateFromUrl() {
   const q = new URLSearchParams(location.search);
@@ -35,6 +35,7 @@ function readStateFromUrl() {
   state.jp = Math.max(1, parseInt(q.get("page"), 10) || 1);
   state.pq = q.get("pq") || "";
   state.pp = Math.max(1, parseInt(q.get("ppage"), 10) || 1);
+  state.jfav = q.get("fav") === "1";
 }
 
 function writeStateToUrl() {
@@ -47,6 +48,7 @@ function writeStateToUrl() {
   if (state.jp > 1) q.set("page", state.jp);
   if (state.pq) q.set("pq", state.pq);
   if (state.pp > 1) q.set("ppage", state.pp);
+  if (state.jfav) q.set("fav", "1");
   const qs = q.toString();
   // pushState 而非 replaceState:浏览器后退可以逐步回退筛选(评审二)
   history.pushState(null, "", location.pathname + (qs ? "?" + qs : ""));
@@ -72,18 +74,32 @@ function loadSeen() {
 }
 function persistSeen(seen) {
   try {
-    // 只保留最近 2000 个,防止 localStorage 无限膨胀
+    // 只保留最近 2000 个,防止 localStorage 无限膨胀(评审七 #4 的上限)
     localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-2000)));
   } catch (e) { /* 隐私模式等场景静默降级 */ }
 }
 
+/* 收藏(评审七:与新标共用 localStorage,无需后端)
+   ir_favorites 存 src_id 集合;导出为客户端生成 CSV(BOM + 引号转义)。 */
+const FAV_KEY = "ir_favorites";
+function loadFavs() {
+  try { return new Set(JSON.parse(localStorage.getItem(FAV_KEY) || "[]")); }
+  catch (e) { return new Set(); }
+}
+function persistFavs(favs) {
+  try { localStorage.setItem(FAV_KEY, JSON.stringify([...favs])); }
+  catch (e) { /* 忽略 */ }
+}
+
 function renderJobs() {
   const kw = state.jq.trim().toLowerCase();
+  const favs = loadFavs();
   const all = DATA.jobs.filter((j) =>
     (!kw || (j.title + " " + j.company).toLowerCase().includes(kw)) &&
     (!state.jcity || j.city === state.jcity) &&
     (!state.jtag || (j.tags || "").split(",").includes(state.jtag)) &&
-    (!state.jsource || j.source === state.jsource));
+    (!state.jsource || j.source === state.jsource) &&
+    (!state.jfav || favs.has(j.src_id)));
 
   // 跨源合并(评审六):规范化 key(公司+标题+城市)相同的岗位合成一张卡,
   // 其余来源以"另见"链接保留——两源收录同一岗位时不再显示两条
@@ -117,7 +133,13 @@ function renderJobs() {
     <div class="card">
       <div class="row-main">
         <a class="title" href="${safeUrl(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a>
-        <span class="salary">${esc(j.salary || "薪资面议")}</span>
+        <span class="row-main-right">
+          <span class="salary">${esc(j.salary || "薪资面议")}</span>
+          <button type="button" class="fav-btn${favs.has(j.src_id) ? " on" : ""}"
+                  data-fav="${esc(j.src_id)}" title="收藏/取消收藏">
+            ${favs.has(j.src_id) ? "★" : "☆"}
+          </button>
+        </span>
       </div>
       <div class="meta">
         <span class="company">${esc(j.company || "—")}</span>
@@ -172,6 +194,7 @@ function renderPosts() {
 function applyStateToControls() {
   $("job-q").value = state.jq; $("job-city").value = state.jcity;
   $("job-tag").value = state.jtag; $("job-source").value = state.jsource;
+  $("job-fav").checked = state.jfav;
   $("post-q").value = state.pq;
   document.querySelectorAll("nav a[data-tab]").forEach((a) =>
     a.classList.toggle("active", a.dataset.tab === state.tab));
@@ -245,6 +268,25 @@ window.addEventListener("popstate", () => {
   renderAll(false);
 });
 
+function exportFavorites() {
+  const favs = loadFavs();
+  const rows = DATA.jobs.filter((j) => favs.has(j.src_id));
+  if (!rows.length) { alert("还没有收藏的岗位——点击岗位卡片右上角的 ☆ 收藏"); return; }
+  const header = "title,company,city,salary,days_per_week,duration,url,first_seen_at";
+  const lines = rows.map((j) =>
+    [j.title, j.company, j.city, j.salary, j.days_per_week, j.duration,
+     j.url, j.first_seen_at]
+      .map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","));
+  // BOM 让 Excel 直接打开不乱码
+  const blob = new Blob(["\uFEFF" + header + "\n" + lines.join("\n")],
+                        { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "收藏岗位.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 function showError(message) {
   $("meta-line").innerHTML =
     `${esc(message)} <button id="retry-btn" type="button">重试</button>`;
@@ -297,6 +339,33 @@ function init() {
         renderAll();
       });
     }
+    $("job-fav").addEventListener("change", () => {
+      state.jfav = $("job-fav").checked; state.jp = 1; renderAll();
+    });
+    $("mark-all-seen").addEventListener("click", () => {
+      const kw = state.jq.trim().toLowerCase();
+      const favs = loadFavs();
+      const matched = DATA.jobs.filter((j) =>
+        (!kw || (j.title + " " + j.company).toLowerCase().includes(kw)) &&
+        (!state.jcity || j.city === state.jcity) &&
+        (!state.jtag || (j.tags || "").split(",").includes(state.jtag)) &&
+        (!state.jsource || j.source === state.jsource) &&
+        (!state.jfav || favs.has(j.src_id)));
+      const seen = loadSeen();
+      matched.forEach((j) => seen.add(j.src_id));
+      persistSeen(seen);
+      renderJobs();
+    });
+    $("export-fav").addEventListener("click", exportFavorites);
+    $("job-list").addEventListener("click", (e) => {
+      const btn = e.target.closest(".fav-btn");
+      if (!btn) return;
+      const favs = loadFavs();
+      if (favs.has(btn.dataset.fav)) favs.delete(btn.dataset.fav);
+      else favs.add(btn.dataset.fav);
+      persistFavs(favs);
+      renderJobs();  // 星标即时翻转,不影响筛选状态
+    });
     $("job-pager").addEventListener("click", (e) => {
       if (e.target.dataset.pager) { e.preventDefault();
         state.jp = +e.target.dataset.pager.split(":")[1]; renderAll(); }
