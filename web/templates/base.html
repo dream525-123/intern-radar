@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}实习雷达{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <a href="/" class="logo">实习雷达 <span class="logo-sub">intern-radar</span></a>
+      <nav>
+        <a href="/" {% if request.url.path == '/' %}class="active"{% endif %}>实习岗位</a>
+        <a href="/posts" {% if request.url.path == '/posts' %}class="active"{% endif %}>面经·笔试面试题</a>
+        <a href="/api/v1/stats" target="_blank">API</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>数据来自牛客网、实习僧的公开列表页,条目点击后跳回源站 · 低频抓取(每日 1~2 次),仅个人学习使用</p>
+      <p>intern-radar · 用 ZCode 辅助开发的课程级项目 · 遵守 robots.txt 与源站规则</p>
+    </div>
+  </footer>
+</body>
+</html>

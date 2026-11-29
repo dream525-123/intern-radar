@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}面经 · 笔试面试题 · 实习雷达{% endblock %}
+{% block content %}
+<form class="filter-bar" method="get" action="/posts">
+  <input type="text" name="q" value="{{ q }}" placeholder="搜索面经标题 / 公司名,如: 字节、笔试">
+  <select name="source">
+    <option value="">全部来源</option>
+    <option value="nowcoder" {% if source == 'nowcoder' %}selected{% endif %}>牛客面经</option>
+  </select>
+  <button type="submit">筛选</button>
+  {% if q or source %}<a class="clear" href="/posts">清空</a>{% endif %}
+  <span class="total">共 {{ total }} 条</span>
+</form>
+
+<div class="post-list">
+  {% for r in rows %}
+  <div class="post-card">
+    <a class="post-title" href="{{ r['url'] }}" target="_blank" rel="noopener">{{ r['title'] }}</a>
+    <p class="excerpt">{{ r['excerpt'] }}</p>
+    <div class="job-meta">
+      {% if r['company'] %}<span class="company">{{ r['company'] }}</span>{% endif %}
+      {% if r['category'] %}<span class="chip chip-tag">{{ r['category'] }}</span>{% endif %}
+      {% if r['author'] %}<span class="chip">{{ r['author'] }}</span>{% endif %}
+      {% if r['publish_time'] %}<span class="chip">{{ r['publish_time'] }}</span>{% endif %}
+      <span class="chip chip-src">牛客面经</span>
+      <span class="seen">收录于 {{ r['first_seen_at'][:10] }}</span>
+    </div>
+  </div>
+  {% else %}
+  <p class="empty">没有匹配的面经——先跑一次抓取:<code>python -m app.cli crawl</code></p>
+  {% endfor %}
+</div>
+
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="?q={{ q }}&source={{ source }}&page={{ page - 1 }}">上一页</a>{% endif %}
+  <span>{{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a href="?q={{ q }}&source={{ source }}&page={{ page + 1 }}">下一页</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

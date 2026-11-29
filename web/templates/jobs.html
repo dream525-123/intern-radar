@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}实习岗位 · 实习雷达{% endblock %}
+{% block content %}
+<form class="filter-bar" method="get" action="/">
+  <input type="text" name="q" value="{{ q }}" placeholder="搜索岗位名 / 公司名">
+  <select name="city">
+    <option value="">全部城市</option>
+    {% for c in cities %}
+    <option value="{{ c }}" {% if c == city %}selected{% endif %}>{{ c }}</option>
+    {% endfor %}
+  </select>
+  <select name="tag">
+    <option value="">全部方向</option>
+    {% for t in tags %}
+    <option value="{{ t }}" {% if t == tag %}selected{% endif %}>{{ t }}</option>
+    {% endfor %}
+  </select>
+  <select name="source">
+    <option value="">全部来源</option>
+    <option value="nowcoder" {% if source == 'nowcoder' %}selected{% endif %}>牛客</option>
+    <option value="shixiseng" {% if source == 'shixiseng' %}selected{% endif %}>实习僧</option>
+  </select>
+  <button type="submit">筛选</button>
+  {% if q or city or tag or source %}<a class="clear" href="/">清空</a>{% endif %}
+  <span class="total">共 {{ total }} 条</span>
+</form>
+
+<div class="job-list">
+  {% for r in rows %}
+  <div class="job-card">
+    <div class="job-main">
+      <a class="job-title" href="{{ r['url'] }}" target="_blank" rel="noopener">{{ r['title'] }}</a>
+      <span class="salary">{{ r['salary'] or '薪资面议' }}</span>
+    </div>
+    <div class="job-meta">
+      <span class="company">{{ r['company'] or '—' }}</span>
+      {% if r['city'] %}<span class="chip">{{ r['city'] }}</span>{% endif %}
+      {% if r['days_per_week'] %}<span class="chip">{{ r['days_per_week'] }}</span>{% endif %}
+      {% if r['duration'] %}<span class="chip">{{ r['duration'] }}</span>{% endif %}
+      {% for t in r['tags'].split(',') if t %}<span class="chip chip-tag">{{ t }}</span>{% endfor %}
+      <span class="chip chip-src">{{ '牛客' if r['source'] == 'nowcoder' else '实习僧' }}</span>
+      <span class="seen">收录于 {{ r['first_seen_at'][:10] }}</span>
+    </div>
+  </div>
+  {% else %}
+  <p class="empty">没有匹配的岗位——先跑一次抓取:<code>python -m app.cli crawl</code></p>
+  {% endfor %}
+</div>
+
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="?q={{ q }}&city={{ city }}&tag={{ tag }}&source={{ source }}&page={{ page - 1 }}">上一页</a>{% endif %}
+  <span>{{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a href="?q={{ q }}&city={{ city }}&tag={{ tag }}&source={{ source }}&page={{ page + 1 }}">下一页</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}
