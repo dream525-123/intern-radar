@@ -49,11 +49,30 @@ jobs:
       - name: 安装 Chromium
         run: playwright install --with-deps chromium
 
+      # 恢复上次运行的数据库,让 first_seen/last_seen/增量去重跨运行生效(评审 #2)。
+      # key 带 run_id 保证每次都存新缓存,restore-keys 兜底取最近一份;
+      # 缓存被平台逐出时最坏情况是退回"从零开始",不会丢线上数据。
+      - name: 恢复数据库缓存
+        uses: actions/cache/restore@v4
+        with:
+          path: data/intern_radar.db
+          key: db-${{ github.run_id }}
+          restore-keys: |
+            db-
+
       - name: 抓取三个数据源
         run: python -m app.cli crawl
 
       - name: 生成静态快照
         run: python -m app.cli export
+
+      # 无论抓取成败都保存,失败时也保住已恢复/部分更新的库,供下次运行续用
+      - name: 保存数据库缓存
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/intern_radar.db
+          key: db-${{ github.run_id }}
 
       - name: 配置 Pages
         uses: actions/configure-pages@v5
