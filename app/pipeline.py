@@ -1,0 +1,73 @@
+"""入库管线:清洗 -> 方向标签归类 -> 去重入库。
+
+方向标签从标题关键词推断,只做"宁缺毋滥"的归类:
+匹配不上就不打标签,避免误导筛选。
+"""
+import re
+
+from .db import upsert_job, upsert_post
+from .models import Job, Post
+
+# 方向 -> 标题关键词(按序匹配,一个岗位可命中多个方向)
+DIRECTION_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "后端": ("后端", "服务端", "Server", "Java", "Golang", "Go开发", "C/C++",
+             "C++", "Rust", ".NET", "PHP"),
+    "前端": ("前端", "Web开发", "Web前端", "React", "Vue", "H5"),
+    "算法/大模型": ("算法", "大模型", "LLM", "NLP", "CV", "机器学习", "深度学习",
+                   "AIGC", "Agent", "RL", "数据挖掘", "推荐"),
+    "客户端": ("客户端", "安卓", "Android", "iOS", "鸿蒙", "HarmonyOS", "Flutter"),
+    "测试": ("测试", "QA", "质量保障", "测开"),
+    "数据": ("数据分析", "数据开发", "数仓", "大数据", "BI"),
+    "运维/SRE": ("运维", "SRE", "DevOps", "网管"),
+    "安全": ("安全", "攻防", "渗透", "安全运营"),
+    "产品/运营": ("产品", "运营", "用户增长"),
+    "硬件/嵌入式": ("硬件", "嵌入式", "芯片", "FPGA", "驱动", "单片机"),
+}
+
+_WS = re.compile(r"\s+")
+
+
+def clean_text(text: str | None) -> str:
+    """把各种空白(换行、缩进、&nbsp;残留)压成单个空格并去首尾。"""
+    if not text:
+        return ""
+    return _WS.sub(" ", text).strip()
+
+
+def classify(title: str) -> tuple[str, ...]:
+    """按关键词给岗位打方向标签。"""
+    hits = [d for d, kws in DIRECTION_KEYWORDS.items()
+            if any(kw.lower() in title.lower() for kw in kws)]
+    return tuple(hits)
+
+
+def save_jobs(conn, jobs: list[Job]) -> int:
+    """清洗 + 归类 + 入库,返回新增条数。"""
+    new = 0
+    for job in jobs:
+        job.title = clean_text(job.title)
+        job.company = clean_text(job.company)
+        job.city = clean_text(job.city)
+        job.salary = clean_text(job.salary)
+        job.days_per_week = clean_text(job.days_per_week)
+        job.duration = clean_text(job.duration)
+        if not job.title or not job.src_id:
+            continue  # 关键字段缺失直接丢弃,防止脏数据入库
+        job.tags = classify(job.title)
+        new += upsert_job(conn, job)
+    conn.commit()
+    return new
+
+
+def save_posts(conn, posts: list[Post]) -> int:
+    new = 0
+    for post in posts:
+        post.title = clean_text(post.title)
+        post.author = clean_text(post.author)
+        post.company = clean_text(post.company)
+        post.excerpt = clean_text(post.excerpt)
+        if not post.title or not post.src_id:
+            continue
+        new += upsert_post(conn, post)
+    conn.commit()
+    return new
