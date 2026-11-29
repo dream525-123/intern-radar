@@ -13,6 +13,8 @@
       <nav>
         <a href="#" data-tab="jobs" class="active">实习岗位</a>
         <a href="#" data-tab="posts">面经 · 笔试面试题</a>
+        <a href="#" data-tab="stats">洞察</a>
+        <a href="feed.xml" target="_blank" rel="noopener">RSS</a>
         <a href="https://github.com/dream525-123/intern-radar" target="_blank" rel="noopener">GitHub</a>
       </nav>
     </div>
@@ -40,12 +42,20 @@
 
     <section id="tab-posts" hidden>
       <form class="filter-bar" id="post-filter">
-        <input type="text" id="post-q" placeholder="搜索面经标题 / 公司名,如: 字节、笔试">
+        <input type="text" id="post-q" placeholder="全文搜索面经标题 / 公司 / 正文,如: 字节、索引、笔试">
         <button type="submit">筛选</button>
         <span class="total" id="post-total"></span>
       </form>
       <div class="list" id="post-list"></div>
       <nav class="pager" id="post-pager"></nav>
+    </section>
+
+    <section id="tab-stats" hidden>
+      <h2 class="stats-title">城市 × 平均日薪 <small>按结构化薪资岗位计算(元/天)</small></h2>
+      <div class="chart" id="chart-salary"></div>
+      <h2 class="stats-title">近 30 天岗位收录趋势</h2>
+      <div class="chart" id="chart-trend"></div>
+      <p class="meta-line"><a href="jobs.csv" download>导出岗位数据 CSV</a> · <a href="feed.xml" target="_blank" rel="noopener">订阅面经 RSS</a></p>
     </section>
   </main>
   <footer class="site-footer">

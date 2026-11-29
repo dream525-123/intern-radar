@@ -29,7 +29,7 @@ let state = { tab: "jobs", jq: "", jcity: "", jtag: "", jsource: "", jp: 1,
 
 function readStateFromUrl() {
   const q = new URLSearchParams(location.search);
-  state.tab = q.get("tab") === "posts" ? "posts" : "jobs";
+  state.tab = q.get("tab") === "posts" || q.get("tab") === "stats" ? q.get("tab") : "jobs";
   state.jq = q.get("q") || ""; state.jcity = q.get("city") || "";
   state.jtag = q.get("tag") || ""; state.jsource = q.get("source") || "";
   state.jp = Math.max(1, parseInt(q.get("page"), 10) || 1);
@@ -136,12 +136,67 @@ function applyStateToControls() {
     a.classList.toggle("active", a.dataset.tab === state.tab));
   $("tab-jobs").hidden = state.tab !== "jobs";
   $("tab-posts").hidden = state.tab !== "posts";
+  $("tab-stats").hidden = state.tab !== "stats";
+}
+
+function renderStats() {
+  renderSalaryByCity();
+  renderTrend();
+}
+
+function renderSalaryByCity() {
+  const daily = DATA.jobs.filter((j) => j.salary_period === "天" && j.salary_max);
+  const byCity = {};
+  for (const j of daily) {
+    if (!j.city) continue;
+    const mid = ((j.salary_min || j.salary_max) + j.salary_max) / 2;
+    (byCity[j.city] = byCity[j.city] || []).push(mid);
+  }
+  const ranked = Object.entries(byCity)
+    .map(([city, vals]) => [city, Math.round(vals.reduce((a, b) => a + b, 0) / vals.length), vals.length])
+    .sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const max = ranked.length ? ranked[0][1] : 0;
+  $("chart-salary").innerHTML = ranked.length ? ranked.map(([city, avg, n]) => `
+    <div class="bar-row">
+      <span class="bar-label">${esc(city)}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:${max ? Math.round(avg / max * 100) : 0}%"></div></div>
+      <span class="bar-value">${avg} 元/天 · ${n} 条</span>
+    </div>`).join("")
+    : `<p class="empty">还没有结构化薪资数据</p>`;
+}
+
+function renderTrend() {
+  const days = [];
+  const today = new Date();
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(today.getTime() - i * 86400000);
+    days.push(d.toISOString().slice(0, 10));
+  }
+  const counts = Object.fromEntries(days.map((d) => [d, 0]));
+  for (const j of DATA.jobs) {
+    const day = (j.first_seen_at || "").slice(0, 10);
+    if (day in counts) counts[day] += 1;
+  }
+  const vals = days.map((d) => counts[d]);
+  const maxV = Math.max(1, ...vals);
+  const W = 640, H = 140, PAD = 24;
+  const pts = vals.map((v, i) =>
+    `${PAD + i * ((W - PAD * 2) / (vals.length - 1))},${H - PAD - v / maxV * (H - PAD * 2)}`);
+  const labels = days.map((d, i) => (i % 7 === 0 || i === vals.length - 1)
+    ? `<text x="${PAD + i * ((W - PAD * 2) / (vals.length - 1))}" y="${H - 6}" font-size="10" fill="#8a8a92" text-anchor="middle">${d.slice(5)}</text>` : "").join("");
+  $("chart-trend").innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="近30天岗位收录趋势">
+      <polyline points="${pts.join(" ")}" fill="none" stroke="#2f6bff" stroke-width="2"/>
+      ${vals.map((v, i) => `<circle cx="${pts[i].split(",")[0]}" cy="${pts[i].split(",")[1]}" r="2.5" fill="#2f6bff"/>`).join("")}
+      <text x="${W - PAD}" y="${PAD - 6}" font-size="11" fill="#8a8a92" text-anchor="end">单日最高 ${maxV} 条</text>
+      ${labels}
+    </svg>`;
 }
 
 function renderAll(pushUrl) {
   applyStateToControls();
   if (pushUrl !== false) writeStateToUrl();  // popstate 回退时不重复入栈
-  if (DATA) { renderJobs(); renderPosts(); }
+  if (DATA) { renderJobs(); renderPosts(); renderStats(); }
 }
 
 window.addEventListener("popstate", () => {

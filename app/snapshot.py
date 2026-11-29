@@ -1,4 +1,4 @@
-"""静态快照导出:SQLite -> site/data.json。
+"""静态快照导出:SQLite -> site/data.json + jobs.csv + feed.xml。
 
 为什么要有它(博客素材):GitHub Pages 只能托管静态文件,FastAPI 跑不了;
 把数据导成 JSON、前端渲染交给出站点自己的 JS,"抓取在 Actions、
@@ -7,10 +7,14 @@
 数据量控制:岗位/面经各只导最近 N 条,防止 JSON 随时间无限膨胀;
 完整数据仍在仓库里的 SQLite 文件中。
 """
+import csv
 import json
 import logging
 import sqlite3
+from datetime import datetime, timezone
+from email.utils import format_datetime
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 from . import config
 from .db import now
@@ -19,6 +23,7 @@ log = logging.getLogger("intern-radar")
 
 JOBS_LIMIT = 3000    # 导出最近 3000 条岗位
 POSTS_LIMIT = 1500   # 导出最近 1500 条面经
+FEED_SIZE = 50       # RSS 只放最近 50 条
 
 
 def export_snapshot(db_path: Path = config.DB_PATH) -> Path:
@@ -53,5 +58,54 @@ def export_snapshot(db_path: Path = config.DB_PATH) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
                    encoding="utf-8")
-    log.info("快照:%d 岗位 + %d 面经 -> %s", len(jobs), len(posts), out)
+    _write_csv(jobs)
+    _write_feed(posts)
+    log.info("快照:%d 岗位 + %d 面经 -> %s(含 CSV/RSS)", len(jobs), len(posts), out)
     return out
+
+
+CSV_HEADERS = ["source", "src_id", "title", "company", "city", "salary",
+               "salary_min", "salary_max", "salary_period", "days_per_week",
+               "duration", "tags", "url", "first_seen_at"]
+
+
+def _write_csv(jobs: list[dict]) -> Path:
+    """岗位数据导出 CSV(utf-8-sig 带 BOM,Excel 直接打开不乱码)。"""
+    path = config.PROJECT_ROOT / "site" / "jobs.csv"
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow(CSV_HEADERS)
+        for j in jobs:
+            writer.writerow([j.get(h, "") for h in CSV_HEADERS])
+    return path
+
+
+def _write_feed(posts: list[dict]) -> Path:
+    """面经 RSS 2.0(最新 50 条),供阅读器订阅。"""
+    path = config.PROJECT_ROOT / "site" / "feed.xml"
+    items = []
+    for p in posts[:FEED_SIZE]:
+        dt = (p.get("publish_time") or p.get("first_seen_at") or "").strip()
+        try:
+            pub_date = format_datetime(datetime.fromisoformat(dt)
+                                       if dt else datetime.now(timezone.utc))
+        except ValueError:
+            pub_date = format_datetime(datetime.now(timezone.utc))
+        items.append(
+            "<item>"
+            f"<title>{xml_escape(p['title'])}</title>"
+            f"<link>{xml_escape(p['url'])}</link>"
+            f"<guid isPermaLink=\"false\">{xml_escape(p['source'] + ':' + p['src_id'])}</guid>"
+            f"<description>{xml_escape(p.get('excerpt') or '')}</description>"
+            f"<pubDate>{pub_date}</pubDate>"
+            "</item>")
+    xml = (
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<rss version=\"2.0\"><channel>"
+        f"<title>实习雷达 · 面经更新</title>"
+        f"<link>{xml_escape(config.SITE_URL)}</link>"
+        "<description>牛客网面经(含笔试面试题)每日更新</description>"
+        f"{"".join(items)}"
+        "</channel></rss>")
+    path.write_text(xml, encoding="utf-8")
+    return path
