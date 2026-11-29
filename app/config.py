@@ -18,8 +18,8 @@ for _d in (DATA_DIR, SAMPLES_DIR, FONTS_DIR):
 # 默认用诚实 UA 标明项目身份(站点方可以直接联系或封禁,这是爬虫的礼仪);
 # 若站点对非浏览器 UA 返回 403,再把 DISGUISE_UA 改为 True 降级处理。
 PROJECT_UA = (
-    "intern-radar/0.1 (学生学习项目; 低频抓取公开列表页; "
-    "https://github.com/yourname/intern-radar)"
+    "intern-radar/0.1 (student project; low-frequency crawling of public "
+    "list pages; https://github.com/yourname/intern-radar)"
 )
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

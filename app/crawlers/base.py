@@ -19,7 +19,7 @@ from .. import config
 
 log = logging.getLogger("intern-radar")
 
-_robots_cache: dict[str, urllib.robotparser.RobotFileParser] = {}
+_robots_cache: dict[str, tuple[str, urllib.robotparser.RobotFileParser | None]] = {}
 
 
 def _domain_of(url: str) -> str:
@@ -28,22 +28,46 @@ def _domain_of(url: str) -> str:
     return ".".join(host.split(".")[-2:])
 
 
+def _load_robots(netloc_origin: str) -> tuple[str, urllib.robotparser.RobotFileParser | None]:
+    """读取并解析 robots.txt,返回 (状态, 解析器)。
+
+    状态语义(按 robots 协议):
+    - parsed:      有规则,按规则判定
+    - allow_all:   404 / 内容为空 / 网络失败 —— 站点未发布规则,默认允许(保持低频)
+    - disallow_all: 401/403 —— 站点明确拒绝 robots 读取,全部禁止
+    """
+    url = f"{netloc_origin}/robots.txt"
+    try:
+        resp = httpx.get(url, headers=config.REQUEST_HEADERS,
+                         timeout=10.0, follow_redirects=True)
+    except httpx.HTTPError as exc:
+        log.warning("robots.txt 请求失败(%s):%s,按未发布规则处理", url, exc)
+        return "allow_all", None
+    if resp.status_code == 404:
+        return "allow_all", None
+    if resp.status_code in (401, 403):
+        log.warning("robots.txt 返回 %s,站点拒绝读取,全部禁止:%s",
+                    resp.status_code, url)
+        return "disallow_all", None
+    lines = resp.text.splitlines()
+    if not any(line.strip() for line in lines):
+        # 200 但内容为空(实习僧就是这种情况):未发布任何规则,允许
+        return "allow_all", None
+    rp = urllib.robotparser.RobotFileParser()
+    rp.parse(lines)
+    return "parsed", rp
+
+
 def robots_allows(url: str) -> bool:
     """查询目标站 robots.txt 是否允许抓取该路径。结果按域名缓存。"""
-    domain = _domain_of(url)
-    if domain not in _robots_cache:
-        rp = urllib.robotparser.RobotFileParser()
-        parsed = urlparse(url)
-        rp.set_url(f"{parsed.scheme}://{parsed.netloc}/robots.txt")
-        try:
-            rp.read()
-        except Exception as exc:  # 网络失败时宁可保守:视为允许但限速更严
-            log.warning("robots.txt 读取失败(%s):%s,按允许处理但保持低频", domain, exc)
-            _robots_cache[domain] = None
-            return True
-        _robots_cache[domain] = rp
-    rp = _robots_cache[domain]
-    return True if rp is None else rp.can_fetch(config.REQUEST_HEADERS["User-Agent"], url)
+    parsed = urlparse(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    if origin not in _robots_cache:
+        _robots_cache[origin] = _load_robots(origin)
+    state, rp = _robots_cache[origin]
+    if state != "parsed":
+        return state == "allow_all"
+    return rp.can_fetch(config.REQUEST_HEADERS["User-Agent"], url)
 
 
 def polite_delay(url: str) -> None:
@@ -85,6 +109,21 @@ class HttpFetcher:
                     return None
             except httpx.HTTPError as exc:
                 log.warning("%s 请求异常:%s(第 %d 次)", url, exc, attempt)
+        return None
+
+    def get_bytes(self, url: str) -> bytes | None:
+        """GET 二进制资源(字体文件等)。同样限速 + 重试 + robots 检查。"""
+        if not robots_allows(url):
+            log.warning("robots.txt 不允许抓取,跳过:%s", url)
+            return None
+        for _ in range(config.MAX_RETRIES + 1):
+            polite_delay(url)
+            try:
+                resp = self._client.get(url)
+                resp.raise_for_status()
+                return resp.content
+            except httpx.HTTPError as exc:
+                log.warning("%s 请求异常:%s", url, exc)
         return None
 
     def _save_sample(self, url: str, html: str) -> None:
