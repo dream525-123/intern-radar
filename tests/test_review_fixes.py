@@ -16,7 +16,7 @@ import pytest
 from app import cli
 from app.db import SCHEMA, archive_stale, upsert_job
 from app.models import Job, Post
-from app.pipeline import clean_text, classify, save_jobs
+from app.pipeline import clean_text, classify, save_jobs, sanitize_pay_field
 from app.crawlers.nowcoder_posts import parse_relative_time
 from app.api import escape_like
 
@@ -93,13 +93,37 @@ def test_upsert_empty_does_not_overwrite(conn):
 
 
 def test_clean_text_strips_pua(conn):
-    # 字体解码失败的残留码点应在管线清洗阶段被剔除,入库为空串
+    # PUA 码点剔除后剩下的 "/天" 不含数字,会被有效性校验置空(评审二 #1)
     assert clean_text("\uef30\uf567/天") == "/天"
+    assert sanitize_pay_field("/天") == ""
     dirty = Job(source="shixiseng", src_id="9", title="实习生", url="https://x/9",
                 salary="\uef30\uf567/天")
     save_jobs(conn, [dirty])
     row = conn.execute("SELECT * FROM jobs WHERE src_id='9'").fetchone()
-    assert row["salary"] == "/天"  # 码点被剔除,不落库
+    assert row["salary"] == ""  # 半截字符串不落库
+
+
+def test_dirty_pay_never_overwrites_good_data(conn):
+    """老师评审二的复现场景:库里 300/天,再写入解码失败的记录,好数据必须保留。"""
+    good = Job(source="shixiseng", src_id="1", title="实习生", url="https://x/1",
+               salary="300/天", days_per_week="5天/周", duration="3个月")
+    save_jobs(conn, [good])
+    dirty = Job(source="shixiseng", src_id="1", title="实习生", url="https://x/1",
+                salary="\uef30\uf567/天", days_per_week="\uf4f4天/周",
+                duration="\uf4f4个月")
+    save_jobs(conn, [dirty])
+    row = conn.execute("SELECT * FROM jobs WHERE src_id='1'").fetchone()
+    assert row["salary"] == "300/天"
+    assert row["days_per_week"] == "5天/周"
+    assert row["duration"] == "3个月"
+
+
+def test_literal_entity_salary_rejected():
+    from app.pipeline import sanitize_pay_field
+    assert sanitize_pay_field("&#xef30&#xf567/天") == ""  # 字面实体残留
+    assert sanitize_pay_field("薪资面议") == "薪资面议"
+    assert sanitize_pay_field("300-500/天") == "300-500/天"
+    assert sanitize_pay_field("天/周") == ""  # 无数字
 
 
 def test_timestamps_are_utc(conn):

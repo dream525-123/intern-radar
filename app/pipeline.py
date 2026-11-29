@@ -28,8 +28,27 @@ _WS = re.compile(r"\s+")
 # 字体解码失败的兜底校验(评审 #3):残留的 PUA 区码点一律剔除,
 # 让 upsert 的"空值不覆盖"逻辑接管,避免乱码污染或误存。
 _PUA_RE = re.compile(r"[\uE000-\uF8FF]")
+# 字面数字实体残留(lxml 未解码的 &#xef30 这类),同样视为解码失败
+_ENTITY_RE = re.compile(r"&#x?[0-9a-fA-F]{2,6};?")
+# 薪资/天数/时长这些"必然含数字"的字段,清洗后没有数字且不属于
+# 面议类文本,即判定为解码失败残留 → 置空,绝不用 "/天" 这种半截
+# 字符串覆盖库里已有的好数据(老师评审二 #1)。
+_PAY_NO_NUMBER_OK = ("面议", "商议", "保密", "待遇面谈")
 # ASCII 技术词用词边界匹配,防止 "Java" 误命中 "JavaScript"(评审 #5)
 _ASCII_KW = re.compile(r"^[A-Za-z0-9+#./]+$")
+
+
+def sanitize_pay_field(text: str) -> str:
+    """薪资类字段有效性校验:字面实体残留或无数字(非面议)→ 置空。"""
+    if not text:
+        return ""
+    if _ENTITY_RE.search(text):
+        return ""
+    if any(word in text for word in _PAY_NO_NUMBER_OK):
+        return text
+    if not re.search(r"\d", text):
+        return ""
+    return text
 
 
 def _keyword_pattern(keyword: str) -> re.Pattern | None:
@@ -70,15 +89,15 @@ def classify(title: str) -> tuple[str, ...]:
 
 
 def save_jobs(conn, jobs: list[Job]) -> int:
-    """清洗 + 归类 + 入库,返回新增条数。"""
+    """清洗 + 校验 + 归类 + 入库,返回新增条数。"""
     new = 0
     for job in jobs:
         job.title = clean_text(job.title)
         job.company = clean_text(job.company)
         job.city = clean_text(job.city)
-        job.salary = clean_text(job.salary)
-        job.days_per_week = clean_text(job.days_per_week)
-        job.duration = clean_text(job.duration)
+        job.salary = sanitize_pay_field(clean_text(job.salary))
+        job.days_per_week = sanitize_pay_field(clean_text(job.days_per_week))
+        job.duration = sanitize_pay_field(clean_text(job.duration))
         if not job.title or not job.src_id:
             continue  # 关键字段缺失直接丢弃,防止脏数据入库
         job.tags = classify(job.title)
@@ -94,6 +113,7 @@ def save_posts(conn, posts: list[Post]) -> int:
         post.author = clean_text(post.author)
         post.company = clean_text(post.company)
         post.excerpt = clean_text(post.excerpt)
+        post.content = clean_text(getattr(post, "content", ""))
         if not post.title or not post.src_id:
             continue
         new += upsert_post(conn, post)
