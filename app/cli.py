@@ -84,6 +84,14 @@ def _enrich_details(conn, limit: int | None = None) -> None:
         print(f"   已补抓 {done} 条面经详情页全文")
 
 
+def _enrich_jds(conn, limit: int | None = None) -> None:
+    """低频补抓岗位 JD 详情并打技能匹配分(评审八功能项)。"""
+    from .crawlers.nowcoder_jobs import enrich_job_details
+    done = enrich_job_details(conn, limit=limit or config.JD_PER_RUN)
+    if done:
+        print(f"   已补抓 {done} 条岗位 JD 详情")
+
+
 def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None,
               conn=None) -> int:
     """抓取全部/指定源并入库。返回进程退出码。
@@ -128,6 +136,7 @@ def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None,
                 outcomes.append((name, "ok", count))
                 print(f"   新增 {new} 条岗位(抓到 {count} 条)")
                 _warn_if_drop(conn, name, count, started, new_jobs=new)
+                _enrich_jds(conn)
                 _archive_one(conn, name)
         except Exception as exc:
             log_run(conn, name, "error", started, message=str(exc)[:500])

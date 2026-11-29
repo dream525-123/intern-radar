@@ -13,6 +13,9 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sourceName = (s) => (s === "nowcoder" ? "牛客" : s === "shixiseng" ? "实习僧" : s);
+// src_id 只在 (source, src_id) 内唯一(评审八 #2):
+// 收藏/已读的键一律用 source:src_id,防止跨源碰撞
+const jobKey = (j) => `${j.source}:${j.src_id}`;
 const safeUrl = (u) => (/^https?:\/\//i.test(String(u)) ? esc(u) : "#");
 const formatDay = (iso) => {
   const d = new Date(iso);
@@ -25,7 +28,7 @@ function chip(text, cls = "chip") {
 
 let DATA = null;
 let state = { tab: "jobs", jq: "", jcity: "", jtag: "", jsource: "", jp: 1,
-              pq: "", pp: 1, jfav: false };
+              pq: "", pp: 1, jfav: false, jsort: "" };
 
 function readStateFromUrl() {
   const q = new URLSearchParams(location.search);
@@ -36,6 +39,7 @@ function readStateFromUrl() {
   state.pq = q.get("pq") || "";
   state.pp = Math.max(1, parseInt(q.get("ppage"), 10) || 1);
   state.jfav = q.get("fav") === "1";
+  state.jsort = q.get("sort") === "skill" ? "skill" : "";
 }
 
 function writeStateToUrl() {
@@ -49,6 +53,7 @@ function writeStateToUrl() {
   if (state.pq) q.set("pq", state.pq);
   if (state.pp > 1) q.set("ppage", state.pp);
   if (state.jfav) q.set("fav", "1");
+  if (state.jsort) q.set("sort", state.jsort);
   const qs = q.toString();
   // pushState 而非 replaceState:浏览器后退可以逐步回退筛选(评审二)
   history.pushState(null, "", location.pathname + (qs ? "?" + qs : ""));
@@ -74,8 +79,16 @@ function loadSeen() {
 }
 function persistSeen(seen) {
   try {
-    // 只保留最近 2000 个,防止 localStorage 无限膨胀(评审七 #4 的上限)
-    localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-2000)));
+    // 截断时优先保留仍在站点数据里的岗位(评审八 #1):
+    // 否则"全部标为已读"3000 条后,最早的 1000 条掉出集合,又会被判成"新"
+    let ids = [...seen];
+    if (DATA) {
+      const live = new Set(DATA.jobs.map(jobKey));
+      const inData = ids.filter((id) => live.has(id));
+      const outData = ids.filter((id) => !live.has(id));
+      ids = inData.slice(-2000).concat(outData.slice(-Math.max(0, 2000 - inData.length)));
+    }
+    localStorage.setItem(SEEN_KEY, JSON.stringify(ids.slice(-2000)));
   } catch (e) { /* 隐私模式等场景静默降级 */ }
 }
 
@@ -99,7 +112,7 @@ function renderJobs() {
     (!state.jcity || j.city === state.jcity) &&
     (!state.jtag || (j.tags || "").split(",").includes(state.jtag)) &&
     (!state.jsource || j.source === state.jsource) &&
-    (!state.jfav || favs.has(j.src_id)));
+    (!state.jfav || favs.has(jobKey(j))));
 
   // 跨源合并(评审六):规范化 key(公司+标题+城市)相同的岗位合成一张卡,
   // 其余来源以"另见"链接保留——两源收录同一岗位时不再显示两条
@@ -114,6 +127,10 @@ function renderJobs() {
       if (k) primaryByKey.set(k, card);
       cards.push(card);
     }
+  }
+  // 技能匹配排序(评审八):按 JD 命中的关键词数降序,未抓取的排最后
+  if (state.jsort === "skill") {
+    cards.sort((a, b) => (b.jd_score || -1) - (a.jd_score || -1));
   }
   $("job-total").textContent = all.length === cards.length
     ? `共 ${all.length} 条`
@@ -135,9 +152,9 @@ function renderJobs() {
         <a class="title" href="${safeUrl(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a>
         <span class="row-main-right">
           <span class="salary">${esc(j.salary || "薪资面议")}</span>
-          <button type="button" class="fav-btn${favs.has(j.src_id) ? " on" : ""}"
-                  data-fav="${esc(j.src_id)}" title="收藏/取消收藏">
-            ${favs.has(j.src_id) ? "★" : "☆"}
+          <button type="button" class="fav-btn${favs.has(jobKey(j)) ? " on" : ""}"
+                  data-fav="${esc(jobKey(j))}" title="收藏/取消收藏">
+            ${favs.has(jobKey(j)) ? "★" : "☆"}
           </button>
         </span>
       </div>
@@ -149,7 +166,8 @@ function renderJobs() {
         ${(j.tags || "").split(",").filter(Boolean).map((t) => chip(t, "chip chip-tag")).join("")}
         ${chip(sourceName(j.source), "chip chip-src")}
         ${j.alts.map((a) => `<a class="chip chip-src" href="${safeUrl(a.url)}" target="_blank" rel="noopener" title="同一岗位的另一个来源">另见 ${sourceName(a.source)}</a>`).join("")}
-        ${!seen.has(j.src_id) ? chip("新", "chip chip-new") : ""}
+        ${j.jd_score > 0 ? chip(`技能匹配 ${j.jd_score}`, "chip chip-match") : ""}
+        ${!seen.has(jobKey(j)) ? chip("新", "chip chip-new") : ""}
         <span class="seen">收录于 ${formatDay(j.first_seen_at)}</span>
       </div>
     </div>`).join("")
@@ -157,7 +175,7 @@ function renderJobs() {
   // 已读标记:仅当岗位 tab 真正可见、且用户看到了这几行时才写入
   if (state.tab === "jobs" && rows.length) {
     const updated = loadSeen();
-    rows.forEach((j) => updated.add(j.src_id));
+    rows.forEach((j) => updated.add(jobKey(j)));
     persistSeen(updated);
   }
   $("job-pager").innerHTML = pagerHtml(state.jp, pages, "jp");
@@ -195,6 +213,7 @@ function applyStateToControls() {
   $("job-q").value = state.jq; $("job-city").value = state.jcity;
   $("job-tag").value = state.jtag; $("job-source").value = state.jsource;
   $("job-fav").checked = state.jfav;
+  $("job-sort").value = state.jsort;
   $("post-q").value = state.pq;
   document.querySelectorAll("nav a[data-tab]").forEach((a) =>
     a.classList.toggle("active", a.dataset.tab === state.tab));
@@ -270,7 +289,7 @@ window.addEventListener("popstate", () => {
 
 function exportFavorites() {
   const favs = loadFavs();
-  const rows = DATA.jobs.filter((j) => favs.has(j.src_id));
+  const rows = DATA.jobs.filter((j) => favs.has(jobKey(j)));
   if (!rows.length) { alert("还没有收藏的岗位——点击岗位卡片右上角的 ☆ 收藏"); return; }
   const header = "title,company,city,salary,days_per_week,duration,url,first_seen_at";
   const lines = rows.map((j) =>
@@ -284,7 +303,25 @@ function exportFavorites() {
   a.href = URL.createObjectURL(blob);
   a.download = "收藏岗位.csv";
   a.click();
-  URL.revokeObjectURL(a.href);
+  // 延迟释放(评审八 #3):立即 revoke 在部分浏览器会让下载没真正开始就失效
+  setTimeout(() => URL.revokeObjectURL(a.href), 0);
+}
+
+// 旧格式迁移(评审八 #2):收藏/已读曾以裸 src_id 存储,
+// 统一映射成 source:src_id 后写回
+function migrateLegacyKeys() {
+  if (!DATA) return;
+  const idMap = new Map(DATA.jobs.map((j) => [j.src_id, jobKey(j)]));
+  for (const key of [SEEN_KEY, FAV_KEY]) {
+    let arr;
+    try { arr = JSON.parse(localStorage.getItem(key) || "[]"); }
+    catch (e) { continue; }
+    if (!Array.isArray(arr) || !arr.some((v) => typeof v === "string" && !v.includes(":"))) {
+      continue; // 没有旧格式条目
+    }
+    const mapped = new Set(arr.map((v) => idMap.get(v) || v));
+    localStorage.setItem(key, JSON.stringify([...mapped].slice(-2000)));
+  }
 }
 
 function showError(message) {
@@ -301,6 +338,7 @@ async function loadData() {
     const resp = await fetch("data.json");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     DATA = await resp.json();
+    migrateLegacyKeys();
     // 快照时间(UTC)转北京时间展示,对中文访客更直观(评审四 #5)
     const genDate = new Date((DATA.generated_at || "").replace(" ", "T"));
     const genAt = isNaN(genDate) ? (DATA.generated_at || "")
@@ -342,6 +380,9 @@ function init() {
     $("job-fav").addEventListener("change", () => {
       state.jfav = $("job-fav").checked; state.jp = 1; renderAll();
     });
+    $("job-sort").addEventListener("change", () => {
+      state.jsort = $("job-sort").value; state.jp = 1; renderAll();
+    });
     $("mark-all-seen").addEventListener("click", () => {
       const kw = state.jq.trim().toLowerCase();
       const favs = loadFavs();
@@ -352,7 +393,7 @@ function init() {
         (!state.jsource || j.source === state.jsource) &&
         (!state.jfav || favs.has(j.src_id)));
       const seen = loadSeen();
-      matched.forEach((j) => seen.add(j.src_id));
+      matched.forEach((j) => seen.add(jobKey(j)));
       persistSeen(seen);
       renderJobs();
     });

@@ -42,6 +42,16 @@ def fts_index_post(conn: sqlite3.Connection, rowid: int, title: str, content: st
         log.warning("FTS 索引写入跳过:%s", exc)
 
 
+def update_job_jd(conn: sqlite3.Connection, source: str,
+                  src_id: str, jd: str, score: int) -> bool:
+    """岗位 JD 补抓后回写并记录技能得分。score=-1 表示抓取失败(已尝试)。"""
+    cur = conn.execute(
+        "UPDATE jobs SET jd=?, jd_score=? WHERE source=? AND src_id=?",
+        (jd, score, source, src_id))
+    conn.commit()
+    return cur.rowcount == 1
+
+
 def update_post_content(conn: sqlite3.Connection, source: str,
                         src_id: str, content: str) -> bool:
     """详情页正文补抓后回写,标记状态并同步刷新全文索引。
@@ -87,6 +97,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     duration     TEXT DEFAULT '',
     tags         TEXT DEFAULT '',
     dedup_key    TEXT DEFAULT '',   -- 跨源合并 key(公司+标题+城市规范化),空串不合并
+    jd           TEXT DEFAULT '',   -- 岗位详情 JD 全文(补抓),'' 表示未抓
+    jd_score     INTEGER,           -- 技能匹配得分(命中关键词数);-1 表示已尝试但失败
     url          TEXT NOT NULL,
     first_seen_at TEXT NOT NULL,
     notified_wechat TEXT DEFAULT '',  -- 渠道独立打标(评审六 #3):发送成功才标,渠道间互不影响
@@ -216,6 +228,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         conn.commit()
     if "dedup_key" not in jcols:
         conn.execute("ALTER TABLE jobs ADD COLUMN dedup_key TEXT DEFAULT ''")
+        conn.commit()
+    if "jd" not in jcols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN jd TEXT DEFAULT ''")
+        conn.execute("ALTER TABLE jobs ADD COLUMN jd_score INTEGER")
         conn.commit()
     if "notified_at" in jcols:
         # 一次性回填(评审七 #2):旧库通过 notified_at 打过标的岗位,

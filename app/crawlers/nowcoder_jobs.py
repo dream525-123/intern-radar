@@ -9,7 +9,9 @@ import re
 
 import parsel
 
+from .. import config
 from ..models import Job
+from ..pipeline import clean_text
 from .base import HttpFetcher
 
 log = logging.getLogger("intern-radar")
@@ -63,6 +65,55 @@ def parse_jobs(html: str) -> list[Job]:
             duration=duration,
         ))
     return jobs
+
+
+def parse_jd_html(html: str) -> str:
+    """从岗位详情页(SSR)提取 JD 正文。
+
+    岗位职责/要求在 .job-detail-infos;.job-detail-wrap 里是
+    标题/薪资等摘要,信息量低,不作正文。
+    """
+    sel = parsel.Selector(text=html)
+    node = sel.css(".job-detail-infos") or sel.css(".job-detail-wrap")
+    if not node:
+        return ""
+    text = clean_text("".join(node[0].xpath(".//text()").getall()))
+    return text[:config.CONTENT_LEN]
+
+
+def fetch_jd_text(fetcher: HttpFetcher, job_id: str) -> str | None:
+    """抓一条岗位详情页的 JD;失败/无正文返回 None。"""
+    html = fetcher.get(f"https://www.nowcoder.com/jobs/detail/{job_id}")
+    if not html:
+        return None
+    text = parse_jd_html(html)
+    return text if len(text) >= config.JD_MIN_CHARS else None
+
+
+def enrich_job_details(conn, limit: int | None = None) -> int:
+    """为还没抓过 JD 的牛客岗位补抓详情并打技能匹配分(评审八功能项)。
+
+    jd_score=-1 表示已尝试但失败,不再重试;成功的记录得分。
+    每轮限量 + 限速,增量补齐存量。
+    """
+    from ..db import update_job_jd
+    from ..pipeline import score_jd
+    rows = conn.execute(
+        """SELECT src_id FROM jobs
+           WHERE source='nowcoder' AND jd='' AND jd_score IS NULL
+           ORDER BY last_seen_at DESC LIMIT ?""",
+        (limit or config.JD_PER_RUN,)).fetchall()
+    fetcher = HttpFetcher(sample_prefix="nowcoder")
+    done = 0
+    for row in rows:
+        text = fetch_jd_text(fetcher, row["src_id"])
+        if text:
+            update_job_jd(conn, "nowcoder", row["src_id"], text,
+                          score_jd(text))
+            done += 1
+        else:
+            update_job_jd(conn, "nowcoder", row["src_id"], "", -1)
+    return done
 
 
 def fetch_jobs(fetcher: HttpFetcher | None = None) -> list[Job]:

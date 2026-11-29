@@ -42,7 +42,7 @@ def export_snapshot(db_path: Path = config.DB_PATH,
         jobs = [dict(r) for r in conn.execute(
             "SELECT source, src_id, title, company, city, salary, salary_min,"
             "       salary_max, salary_period, days_per_week, duration, tags,"
-            "       dedup_key, url, first_seen_at"
+            "       dedup_key, jd_score, url, first_seen_at"
             " FROM jobs ORDER BY last_seen_at DESC, id DESC LIMIT ?",
             (JOBS_LIMIT,))]
         posts = [dict(r) for r in conn.execute(

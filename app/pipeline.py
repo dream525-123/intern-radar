@@ -106,6 +106,16 @@ def normalize_dedup_key(company: str, title: str, city: str) -> str:
     return "|".join(parts)
 
 
+def score_jd(jd_text: str, keywords: list[str] | None = None) -> int:
+    """JD 文本的技能匹配得分 = 命中的关键词数(去重、大小写不敏感)。"""
+    from . import config
+    kws = keywords if keywords is not None else config.SKILL_KEYWORDS
+    if not jd_text:
+        return 0
+    low = jd_text.lower()
+    return sum(1 for kw in set(kws) if kw.lower() in low)
+
+
 def classify(title: str) -> tuple[str, ...]:
     """按关键词给岗位打方向标签。
 

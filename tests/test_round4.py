@@ -17,6 +17,13 @@ from app.snapshot import export_snapshot
 
 from pathlib import Path
 
+SAMPLES = Path(__file__).resolve().parent.parent / "data" / "samples"
+
+
+@pytest.fixture
+def conn():
+    return connect(":memory:")
+
 
 # ---------- 评审七 #1:企业微信 errcode 校验 ----------
 
@@ -122,6 +129,43 @@ def test_backfill_is_idempotent(tmp_path):
 
 
 # ---------- 评审七 #3:CSV 带 dedup_key ----------
+
+# ---------- 评审八:岗位 JD 补抓与技能匹配 ----------
+
+def test_score_jd():
+    from app.pipeline import score_jd
+    jd = "负责 Java 服务端开发,熟悉 MySQL 和 Redis,了解 Docker 部署"
+    # Java/SQL(MySQL 的子串)/MySQL/Redis/Docker = 5 个不同关键词
+    assert score_jd(jd) == 5
+    assert score_jd("行政助理岗") == 0
+    assert score_jd("") == 0
+
+
+def test_parse_job_jd_html():
+    from app.crawlers.nowcoder_jobs import parse_jd_html
+    html = (SAMPLES / "nowcoder_job_detail_389598.html").read_text(encoding="utf-8")
+    jd = parse_jd_html(html)
+    assert len(jd) > 200  # 详情 JD 远长于标题摘要
+    assert "岗位职责" in jd or "岗位要求" in jd
+
+
+def test_update_job_jd_score_roundtrip(conn):
+    from app.db import update_job_jd
+    save_jobs(conn, [Job(source="nowcoder", src_id="1", title="Java实习生",
+                         url="https://x/1")])
+    assert update_job_jd(conn, "nowcoder", "1", "熟悉 Java 与 MySQL", 3)
+    row = conn.execute("SELECT jd, jd_score FROM jobs").fetchone()
+    assert row["jd_score"] == 3 and "Java" in row["jd"]
+
+
+def test_failed_jd_marked_negative(conn):
+    """失败标记为 -1,不再每轮重试(与面经 detail_status 同思路)。"""
+    from app.db import update_job_jd
+    save_jobs(conn, [Job(source="nowcoder", src_id="1", title="x", url="https://x/1")])
+    update_job_jd(conn, "nowcoder", "1", "", -1)
+    row = conn.execute("SELECT jd, jd_score FROM jobs").fetchone()
+    assert row["jd"] == "" and row["jd_score"] == -1
+
 
 def test_csv_includes_dedup_key(tmp_path):
     db = tmp_path / "s.db"

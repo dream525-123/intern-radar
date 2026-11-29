@@ -26,10 +26,16 @@ TAGS = list(DIRECTION_KEYWORDS.keys())
 PER_PAGE = 30
 
 
+# 应用启动时执行一次建表与列迁移(评审八 #4):
+# 请求内只做裸连接,避免并发请求重复跑 DDL
+from .db import connect as _db_connect
+_db_connect(config.DB_PATH)
+
+
 def get_conn() -> sqlite3.Connection:
-    # 走 app.db.connect 保证老库迁移(新列/FTS)一致生效
-    from .db import connect
-    return connect(config.DB_PATH)
+    conn = sqlite3.connect(config.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
 def escape_like(value: str) -> str:

@@ -56,6 +56,14 @@ MIN_ITEMS_PER_SOURCE = {
 }
 
 DETAILS_PER_RUN = 5      # 每轮补抓的面经详情页数量(低频,详情页才是全文)
+JD_PER_RUN = 5           # 每轮补抓的岗位 JD 详情数量(技能匹配排序的数据源)
+JD_MIN_CHARS = 100       # JD 有效长度下限,低于此值视为抓取失败
+SKILL_KEYWORDS: list[str] = [
+    # 技能匹配打分的关键词,可按个人简历方向增删
+    "Java", "Python", "Go", "SQL", "MySQL", "Redis", "Linux", "Docker",
+    "Spring", "微服务", "前端", "React", "Vue", "大模型", "LLM",
+    "机器学习", "数据仓库", "分布式", "消息队列",
+]
 SITE_URL = "https://dream525-123.github.io/intern-radar/"  # RSS 用绝对地址
 
 # 关键词订阅推送(可选,默认休眠):见 app/notify.py 的配置说明。
