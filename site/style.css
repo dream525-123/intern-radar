@@ -1,0 +1,76 @@
+:root {
+  --bg: #f5f6f8;
+  --card: #ffffff;
+  --text: #26262a;
+  --muted: #8a8a92;
+  --accent: #2f6bff;
+  --accent-soft: #eaf0ff;
+  --border: #e7e8ec;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.6 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+}
+.wrap { max-width: 1000px; margin: 0 auto; padding: 0 16px; }
+a { color: inherit; text-decoration: none; }
+
+.site-header {
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 10;
+}
+.site-header .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; }
+.logo { font-weight: 700; font-size: 18px; }
+.logo-sub { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 4px; }
+nav { display: flex; gap: 18px; }
+nav a { color: var(--muted); padding: 4px 2px; }
+nav a.active, nav a:hover { color: var(--accent); }
+
+main { padding: 20px 16px 40px; }
+.meta-line { color: var(--muted); font-size: 13px; margin: 4px 0 14px; }
+
+.filter-bar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px; margin-bottom: 16px;
+}
+.filter-bar input[type="text"] { flex: 1 1 220px; }
+.filter-bar input, .filter-bar select {
+  height: 34px; padding: 0 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: #fff; color: var(--text); font-size: 14px;
+}
+.filter-bar button {
+  height: 34px; padding: 0 18px; border: 0; border-radius: 8px;
+  background: var(--accent); color: #fff; cursor: pointer; font-size: 14px;
+}
+.filter-bar .total { margin-left: auto; color: var(--muted); font-size: 13px; }
+
+.card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 14px 16px; margin-bottom: 10px;
+}
+.card:hover { border-color: #c9d6ff; }
+.row-main { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.title { font-weight: 600; font-size: 16px; }
+.title:hover { color: var(--accent); }
+.salary { color: #e8590c; font-weight: 700; white-space: nowrap; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.company { color: #3b6cd4; font-size: 14px; margin-right: 4px; }
+.chip {
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 999px; padding: 1px 10px; font-size: 12px; color: #55555c;
+}
+.chip-tag { background: var(--accent-soft); border-color: #d6e0ff; color: var(--accent); }
+.chip-src { background: #fff7ed; border-color: #ffe3c2; color: #c2570a; }
+.seen { color: var(--muted); font-size: 12px; margin-left: auto; }
+.excerpt { color: #55555c; font-size: 14px; margin: 6px 0 0; }
+.empty { text-align: center; color: var(--muted); padding: 40px 0; }
+
+.pager { display: flex; gap: 16px; justify-content: center; align-items: center; margin-top: 20px; color: var(--muted); }
+.pager a { color: var(--accent); }
+
+.site-footer { border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; padding: 18px 0 26px; }
+.site-footer p { margin: 4px 0; }

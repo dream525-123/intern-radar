@@ -4,6 +4,7 @@
     python -m app.cli crawl [sources...]   # 抓取入库,默认三个源全跑
     python -m app.cli crawl shixiseng      # 只跑指定源
     python -m app.cli serve [--port 8000]  # 启动 Web
+    python -m app.cli export               # DB -> site/data.json 静态快照
 """
 import argparse
 import logging
@@ -63,6 +64,13 @@ def cmd_serve(args: argparse.Namespace) -> None:
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
+def cmd_export(args: argparse.Namespace) -> None:
+    from .snapshot import export_snapshot
+
+    path = export_snapshot()
+    print(f"静态快照已生成:{path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="实习雷达:实习信息与面经聚合")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -75,11 +83,15 @@ def main() -> None:
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8000)
 
+    sub.add_parser("export", help="生成静态站点快照 site/data.json")
+
     args = parser.parse_args()
     if args.command == "crawl":
         cmd_crawl(args)
     elif args.command == "serve":
         cmd_serve(args)
+    elif args.command == "export":
+        cmd_export(args)
 
 
 if __name__ == "__main__":

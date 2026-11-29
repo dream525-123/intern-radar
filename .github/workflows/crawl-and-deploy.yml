@@ -1,0 +1,67 @@
+name: crawl-and-deploy
+
+# 抓取 + 静态快照 + 部署 Pages 一条龙。
+# 定时:北京时间每天 08:30 / 20:30 各一次(符合 README 的低频承诺)。
+# 数据不入仓库:crawl 产生的 DB 留在 runner,只把 site/ 部署到 Pages,
+# 避免 SQLite 二进制文件每跑一次就膨胀一次仓库。
+
+on:
+  schedule:
+    - cron: "30 0 * * *"   # UTC 00:30 = 北京 08:30
+    - cron: "30 12 * * *"  # UTC 12:30 = 北京 20:30
+  workflow_dispatch: {}    # 手动触发
+  push:
+    branches: [main]       # 站点/代码变更时同步重建
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  crawl-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 缓存 Playwright 浏览器
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+
+      - name: 安装 Chromium
+        run: playwright install --with-deps chromium
+
+      - name: 抓取三个数据源
+        run: python -m app.cli crawl
+
+      - name: 生成静态快照
+        run: python -m app.cli export
+
+      - name: 配置 Pages
+        uses: actions/configure-pages@v5
+
+      - name: 上传站点
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

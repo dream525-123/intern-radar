@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>实习雷达 · 实习信息与面经聚合</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <a href="./" class="logo">实习雷达 <span class="logo-sub">intern-radar</span></a>
+      <nav>
+        <a href="#" data-tab="jobs" class="active">实习岗位</a>
+        <a href="#" data-tab="posts">面经 · 笔试面试题</a>
+        <a href="https://github.com/dream-rew/intern-radar" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <p class="meta-line" id="meta-line">数据加载中…</p>
+
+    <section id="tab-jobs">
+      <form class="filter-bar" id="job-filter">
+        <input type="text" id="job-q" placeholder="搜索岗位名 / 公司名">
+        <select id="job-city"><option value="">全部城市</option></select>
+        <select id="job-tag"><option value="">全部方向</option></select>
+        <select id="job-source">
+          <option value="">全部来源</option>
+          <option value="nowcoder">牛客</option>
+          <option value="shixiseng">实习僧</option>
+        </select>
+        <button type="submit">筛选</button>
+        <span class="total" id="job-total"></span>
+      </form>
+      <div class="list" id="job-list"></div>
+      <nav class="pager" id="job-pager"></nav>
+    </section>
+
+    <section id="tab-posts" hidden>
+      <form class="filter-bar" id="post-filter">
+        <input type="text" id="post-q" placeholder="搜索面经标题 / 公司名,如: 字节、笔试">
+        <button type="submit">筛选</button>
+        <span class="total" id="post-total"></span>
+      </form>
+      <div class="list" id="post-list"></div>
+      <nav class="pager" id="post-pager"></nav>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>数据来自牛客网、实习僧公开列表页,条目点击跳回源站 · GitHub Actions 每日自动抓取更新 · 仅个人学习使用</p>
+      <p>intern-radar · 静态快照方案(抓取在 Actions,展示在 Pages)</p>
+    </div>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -30,16 +30,21 @@ pytest tests/ -v
 
 ## 定时运行
 
-### Windows 任务计划程序
+### 方式一:GitHub Actions(推荐,默认已配置)
+
+`.github/workflows/crawl-and-deploy.yml` 在云上完成"抓取 → 导出快照 → 部署"一条龙:
+
+- 定时:北京时间每天 08:30 / 20:30 各一次(也可在 Actions 页手动触发)
+- 每次运行在 runner 上现抓现构建,把 `site/`(静态快照)发布到 GitHub Pages
+- **数据不入仓库**:SQLite 留在 runner,避免二进制文件让仓库无限膨胀
+- 首次部署需在仓库 Settings → Pages 把 Source 设为 **GitHub Actions**
+
+### 方式二:本地 Windows 任务计划程序
 
 ```bat
 schtasks /Create /TN "intern-radar" /SC DAILY /ST 08:30 ^
-  /TR "cmd /c cd /d G:\ZCode\intern-radar && python -m app.cli crawl"
+  /TR "cmd /c cd /d G:\ZCode\intern-radar && python -m app.cli crawl && python -m app.cli export"
 ```
-
-### GitHub Actions(仓库自带 `.github/workflows/crawl.yml` 时)
-
-让 CI 每天定时抓取并把 SQLite 数据提交回仓库,Web 层读仓库里的库文件即可无服务器展示。
 
 ## 目录结构
 
@@ -58,7 +63,9 @@ app/
     nowcoder_posts.py  # 牛客面经(无头浏览器)
     shixiseng.py       # 实习僧列表(SSR 解析)
     shixiseng_font.py  # 字体反爬破解
-web/                   # Jinja2 模板 + 静态资源(零构建)
+web/                   # Jinja2 模板 + 静态资源(本地 serve 用,零构建)
+site/                  # 静态站点(Pages 部署目录):index.html + app.js + data.json
+.github/workflows/     # crawl-and-deploy:定时抓取 + Pages 部署
 tests/                 # 离线单测,基于 data/samples/ 存档的真实页面
 docs/                  # 技术博客提纲
 data/samples/          # 抓取页面存档,单测夹具 + 页面改版排查
@@ -78,5 +85,5 @@ data/samples/          # 抓取页面存档,单测夹具 + 页面改版排查
 |---|---|---|
 | 牛客/实习僧翻页 | 只抓第一页(翻页走带签名 XHR) | 逆向接口或增大浏览器滚动轮数 |
 | 面经数量 | 浏览器滚动 3 轮,约 10 条/次 | 增加滚动轮数 / 多 tag 页 |
-| 部署 | 本地运行 | GitHub Actions 定时抓取 + 静态快照上线 |
+| 部署 | GitHub Pages 静态快照,Actions 每日两次自动更新 | 想要搜索即服务可再加后端(如 Render 免费档) |
 | 订阅推送 | 无 | 新岗位匹配关键词 → 邮件/微信推送 |
