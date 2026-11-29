@@ -84,8 +84,7 @@ def _guess_company(title: str) -> str:
 def fetch_posts(scroll_rounds: int = 3) -> list[Post]:
     html = render_html(POSTS_URL, settle_ms=4000, scroll_rounds=scroll_rounds)
     if not html:
-        log.warning("牛客面经渲染失败")
-        return []
+        raise RuntimeError("牛客面经频道渲染失败")
     from .base import HttpFetcher  # 复用样本存档逻辑
     HttpFetcher(sample_prefix="nowcoder")._save_sample(POSTS_URL, html)
     posts = parse_posts(html)

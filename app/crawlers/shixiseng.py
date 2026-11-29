@@ -55,8 +55,7 @@ def fetch_jobs(fetcher: HttpFetcher | None = None) -> list[Job]:
     fetcher = fetcher or HttpFetcher(sample_prefix="shixiseng")
     html = fetcher.get(JOBS_URL)
     if not html:
-        log.warning("实习僧列表抓取失败")
-        return []
+        raise RuntimeError("实习僧列表页抓取失败")
     decode = lambda t: t  # noqa: E731  字体缺失时的兜底:保留原码点
     font_url = extract_font_url(html)
     if font_url:

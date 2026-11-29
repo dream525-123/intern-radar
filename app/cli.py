@@ -23,7 +23,13 @@ SOURCES = {
 }
 
 
-def cmd_crawl(args: argparse.Namespace) -> None:
+def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None) -> int:
+    """抓取全部/指定源并入库。返回进程退出码。
+
+    失败判定(用于阻止 CI 部署旧快照):
+    - 任一源抛异常记为失败;全部源都失败,或合计抓到 0 条,返回 1
+    - 部分源失败但其余正常:返回 0,保证单源故障不拖垮整站更新
+    """
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         datefmt="%H:%M:%S")
@@ -31,12 +37,13 @@ def cmd_crawl(args: argparse.Namespace) -> None:
     unknown = [n for n in names if n not in SOURCES]
     if unknown:
         raise SystemExit(f"未知数据源: {unknown},可选: {list(SOURCES)}")
-    conn = connect()
-    fetchers = {
+    fetchers = fetchers or {
         "nowcoder-jobs": fetch_nowcoder_jobs,
         "shixiseng": fetch_shixiseng_jobs,
         "nowcoder-posts": fetch_nowcoder_posts,
     }
+    conn = connect()
+    outcomes: list[tuple[str, str, int]] = []  # (源, ok/error, 条数)
     for name in names:
         started = now()
         print(f"== 抓取 {SOURCES[name]} ({name}) ==")
@@ -46,15 +53,27 @@ def cmd_crawl(args: argparse.Namespace) -> None:
                 new = save_posts(conn, posts)
                 log_run(conn, name, "ok", started, new_posts=new)
                 print(f"   新增 {new} 条面经(抓到 {len(posts)} 条)")
+                outcomes.append((name, "ok", len(posts)))
             else:
                 jobs = fetchers[name]()
                 new = save_jobs(conn, jobs)
                 log_run(conn, name, "ok", started, new_jobs=new)
                 print(f"   新增 {new} 条岗位(抓到 {len(jobs)} 条)")
+                outcomes.append((name, "ok", len(jobs)))
         except Exception as exc:
             log_run(conn, name, "error", started, message=str(exc)[:500])
             print(f"   失败:{exc}")
+            outcomes.append((name, "error", 0))
     conn.close()
+
+    failed = [n for n, status, _ in outcomes if status == "error"]
+    total_items = sum(count for _, status, count in outcomes if status == "ok")
+    if len(failed) == len(names) or total_items == 0:
+        print(f"[FAIL] 全部源失败或 0 条产出({outcomes}),以非零码退出阻止部署")
+        return 1
+    if failed:
+        print(f"[WARN] 部分源失败:{failed},其余源正常,继续")
+    return 0
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
@@ -87,7 +106,7 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.command == "crawl":
-        cmd_crawl(args)
+        raise SystemExit(cmd_crawl(args))
     elif args.command == "serve":
         cmd_serve(args)
     elif args.command == "export":

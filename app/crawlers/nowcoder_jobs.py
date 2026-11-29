@@ -66,8 +66,8 @@ def fetch_jobs(fetcher: HttpFetcher | None = None) -> list[Job]:
     fetcher = fetcher or HttpFetcher(sample_prefix="nowcoder")
     html = fetcher.get(JOBS_URL)
     if not html:
-        log.warning("牛客实习广场抓取失败")
-        return []
+        # 抛异常而不是返回 []:让上层能区分"抓取失败"和"解析结果为空"
+        raise RuntimeError("牛客实习广场页面抓取失败")
     jobs = parse_jobs(html)
     log.info("牛客实习广场解析出 %d 个岗位", len(jobs))
     return jobs
