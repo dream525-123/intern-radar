@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS posts (
     category     TEXT DEFAULT '',
     company      TEXT DEFAULT '',
     excerpt      TEXT DEFAULT '',
+    content      TEXT DEFAULT '',
     publish_time TEXT DEFAULT '',
     url          TEXT NOT NULL,
     first_seen_at TEXT NOT NULL,
@@ -81,6 +82,7 @@ CREATE TABLE IF NOT EXISTS posts_archive (
     category     TEXT DEFAULT '',
     company      TEXT DEFAULT '',
     excerpt      TEXT DEFAULT '',
+    content      TEXT DEFAULT '',
     publish_time TEXT DEFAULT '',
     url          TEXT NOT NULL,
     first_seen_at TEXT NOT NULL,
@@ -141,10 +143,11 @@ def upsert_post(conn: sqlite3.Connection, post: Post) -> bool:
     cur = conn.execute(
         """INSERT OR IGNORE INTO posts
            (source, src_id, title, author, category, company, excerpt,
-            publish_time, url, first_seen_at, last_seen_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            content, publish_time, url, first_seen_at, last_seen_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (post.source, post.src_id, post.title, post.author, post.category,
-         post.company, post.excerpt, post.publish_time, post.url, ts, ts),
+         post.company, post.excerpt, post.content, post.publish_time,
+         post.url, ts, ts),
     )
     if cur.rowcount == 1:
         return True
@@ -155,11 +158,12 @@ def upsert_post(conn: sqlite3.Connection, post: Post) -> bool:
                category=COALESCE(NULLIF(?, ''), category),
                company=COALESCE(NULLIF(?, ''), company),
                excerpt=COALESCE(NULLIF(?, ''), excerpt),
+               content=COALESCE(NULLIF(?, ''), content),
                publish_time=COALESCE(NULLIF(?, ''), publish_time),
                last_seen_at=?
            WHERE source=? AND src_id=?""",
         (post.title, post.author, post.category, post.company, post.excerpt,
-         post.publish_time, ts, post.source, post.src_id),
+         post.content, post.publish_time, ts, post.source, post.src_id),
     )
     return False
 
@@ -175,7 +179,7 @@ def archive_stale(conn: sqlite3.Connection, days: int) -> int:
     cols_j = ("source, src_id, title, company, city, salary, days_per_week,"
               " duration, tags, url, first_seen_at, last_seen_at")
     cols_p = ("source, src_id, title, author, category, company, excerpt,"
-              " publish_time, url, first_seen_at, last_seen_at")
+              " content, publish_time, url, first_seen_at, last_seen_at")
     conn.execute(
         f"INSERT INTO jobs_archive ({cols_j}, archived_at) "
         f"SELECT {cols_j}, ? FROM jobs WHERE last_seen_at < ?", (ts, cutoff))

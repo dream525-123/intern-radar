@@ -27,8 +27,16 @@ POSTS_URL = "https://www.nowcoder.com/interview/center"
 _BJ = timezone(timedelta(hours=8))  # 牛客页面时间均为北京时间
 
 _POST_ID = re.compile(r"feed-post-content-(\d+)")
+# 数字必须独立成组:评审二 #2——"3小时前"(无空格)曾因 group(1).split()
+# 取不到数字而抛 ValueError,整个面经源跟着失败
 _REL_TIME = re.compile(
-    r"(刚刚|\d+ ?(?:秒|分钟|小时)前|今天 ?(\d{2}:\d{2})|昨天 ?(\d{2}:\d{2})|(\d+) ?天前|(\d{2})-(\d{2}))")
+    r"(?:刚刚"
+    r"|(?P<n>\d+)\s*(?P<unit>秒|分钟|小时)前"
+    r"|今天\s*(?P<hm>\d{1,2}:\d{2})"
+    r"|昨天\s*(?P<hm2>\d{1,2}:\d{2})"
+    r"|(?P<days>\d+)\s*天前"
+    r"|(?P<mo>\d{2})-(?P<da>\d{2}))")
+_UNIT_DELTA = {"秒": "seconds", "分钟": "minutes", "小时": "hours"}
 
 
 def parse_relative_time(text: str, now_bj: datetime | None = None) -> str | None:
@@ -40,33 +48,30 @@ def parse_relative_time(text: str, now_bj: datetime | None = None) -> str | None
     m = _REL_TIME.search(text)
     if not m:
         return None
-    if m.group(1) == "刚刚":
-        return now_bj.isoformat(timespec="seconds")
-    if "秒" in m.group(1) or "分钟" in m.group(1):
-        n = int(re.search(r"\d+", m.group(1)).group())
-        return (now_bj - timedelta(seconds=n if "秒" in m.group(1) else n * 60)
-                ).isoformat(timespec="seconds")
-    if "小时" in m.group(1):
-        return (now_bj - timedelta(hours=int(m.group(1).split()[0]))).isoformat(timespec="seconds")
-    if m.group(2):  # 今天 HH:MM
-        h, mi = map(int, m.group(2).split(":"))
+    if m.group("n"):  # N 秒/分钟/小时前
+        seconds_map = {"秒": dict(seconds=int(m.group("n"))),
+                       "分钟": dict(minutes=int(m.group("n"))),
+                       "小时": dict(hours=int(m.group("n")))}
+        return (now_bj - timedelta(**seconds_map[m.group("unit")])).isoformat(timespec="seconds")
+    if m.group("hm"):  # 今天 HH:MM
+        h, mi = map(int, m.group("hm").split(":"))
         return now_bj.replace(hour=h, minute=mi, second=0, microsecond=0).isoformat(timespec="seconds")
-    if m.group(3):  # 昨天 HH:MM
-        h, mi = map(int, m.group(3).split(":"))
+    if m.group("hm2"):  # 昨天 HH:MM
+        h, mi = map(int, m.group("hm2").split(":"))
         return (now_bj - timedelta(days=1)).replace(
             hour=h, minute=mi, second=0, microsecond=0).isoformat(timespec="seconds")
-    if m.group(4):  # N 天前
-        return (now_bj - timedelta(days=int(m.group(4)))).isoformat(timespec="seconds")
-    # MM-DD:默认今年;若解析出的日期在未来(跨年帖子),按去年处理
-    month, day = int(m.group(5)), int(m.group(6))
-    try:
-        dt = now_bj.replace(month=month, day=day, hour=12, minute=0,
-                            second=0, microsecond=0)
-        if dt > now_bj:
-            dt = dt.replace(year=dt.year - 1)
-        return dt.isoformat(timespec="seconds")
-    except ValueError:
-        return None
+    if m.group("days"):  # N 天前
+        return (now_bj - timedelta(days=int(m.group("days")))).isoformat(timespec="seconds")
+    if m.group("mo"):  # MM-DD:默认今年;解析出的日期在未来(跨年帖子)按去年
+        try:
+            dt = now_bj.replace(month=int(m.group("mo")), day=int(m.group("da")),
+                                hour=12, minute=0, second=0, microsecond=0)
+            if dt > now_bj:
+                dt = dt.replace(year=dt.year - 1)
+            return dt.isoformat(timespec="seconds")
+        except ValueError:
+            return None
+    return now_bj.isoformat(timespec="seconds")  # "刚刚"
 
 
 def parse_posts(html: str) -> list[Post]:
@@ -75,47 +80,56 @@ def parse_posts(html: str) -> list[Post]:
     posts: list[Post] = []
     seen: set[str] = set()
     for node in sel.css("div[id^=feed-post-content]"):
-        m = _POST_ID.search(node.xpath("@id").get(""))
-        if not m:
+        try:
+            posts.append(_parse_one(node, seen))
+        except Exception as exc:
+            # 单条解析失败只丢这一条,不能让整个源跟着失败(评审二 #2)
+            log.warning("面经条目解析失败,跳过:%s", exc)
+    return [p for p in posts if p is not None]
+
+
+def _parse_one(node, seen: set) -> Post | None:
+    m = _POST_ID.search(node.xpath("@id").get(""))
+    if not m:
+        return None
+    pid = m.group(1)
+    if pid in seen:
+        return None
+    seen.add(pid)
+    title = "".join(
+        node.xpath('../div[contains(@class,"tw-mb-1")]//text()').getall()
+    ).strip()
+    if not title:
+        return None
+    # 作者行在卡片根(祖父层)下;样式类失效时回退:找含相对时间表达的兄弟行
+    author = ""
+    publish_time = ""
+    rows = node.xpath('../../div[contains(@class,"tw-h-9")]')
+    if not rows:
+        rows = node.xpath('../../preceding-sibling::div[.//text()]')
+    for row in rows:
+        row_text = "".join(row.xpath(".//text()").getall())
+        tm = _REL_TIME.search(row_text)
+        if not tm:
             continue
-        pid = m.group(1)
-        if pid in seen:
-            continue
-        seen.add(pid)
-        title = "".join(
-            node.xpath('../div[contains(@class,"tw-mb-1")]//text()').getall()
-        ).strip()
-        if not title:
-            continue
-        # 作者行在卡片根(祖父层)下;样式类失效时回退:找含相对时间表达的兄弟行
-        author = ""
-        publish_time = ""
-        rows = node.xpath('../../div[contains(@class,"tw-h-9")]')
-        if not rows:
-            rows = node.xpath('../../preceding-sibling::div[.//text()]')
-        for row in rows:
-            row_text = "".join(row.xpath(".//text()").getall())
-            tm = _REL_TIME.search(row_text)
-            if not tm:
-                continue
-            publish_time = parse_relative_time(row_text) or tm.group(1)
-            author = row_text[:tm.start()].strip().split()[0] if row_text[:tm.start()].strip() else ""
-            break
-        content = "".join(
-            node.css(".vue-ellipsis-js-content-text ::text").getall()
-        ).strip()
-        posts.append(Post(
-            source="nowcoder",
-            src_id=pid,
-            title=title,
-            url=f"https://www.nowcoder.com/discuss/{pid}",
-            author=author,
-            category="面经",
-            company=_guess_company(title),
-            excerpt=content[:config.EXCERPT_LEN],
-            publish_time=publish_time,
-        ))
-    return posts
+        publish_time = parse_relative_time(row_text) or tm.group(1)
+        author = row_text[:tm.start()].strip().split()[0] if row_text[:tm.start()].strip() else ""
+        break
+    content = "".join(
+        node.css(".vue-ellipsis-js-content-text ::text").getall()
+    ).strip()
+    return Post(
+        source="nowcoder",
+        src_id=pid,
+        title=title,
+        url=f"https://www.nowcoder.com/discuss/{pid}",
+        author=author,
+        category="面经",
+        company=_guess_company(title),
+        excerpt=content[:config.EXCERPT_LEN],
+        content=content[:config.CONTENT_LEN],
+        publish_time=publish_time,
+    )
 
 
 def _guess_company(title: str) -> str:

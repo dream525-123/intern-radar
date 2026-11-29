@@ -32,4 +32,5 @@ class Post:
     category: str = ""     # 如 面经 / 笔试真题 / 技术讨论
     company: str = ""      # 从标题或标签提取,可能为空
     excerpt: str = ""      # 内容摘要,全文通过 url 回源站
+    content: str = ""      # 全文文本(截断存储),供全文检索
     publish_time: str = ""
