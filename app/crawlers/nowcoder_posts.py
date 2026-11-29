@@ -147,7 +147,10 @@ def fetch_posts(scroll_rounds: int = 5) -> list[Post]:
     if not html:
         raise RuntimeError("牛客面经频道渲染失败")
     from .base import HttpFetcher  # 复用样本存档逻辑
-    HttpFetcher(sample_prefix="nowcoder")._save_sample(POSTS_URL, html)
+    sampler = HttpFetcher(sample_prefix="nowcoder")
+    sampler._save_sample(POSTS_URL, html)
     posts = parse_posts(html)
+    if not posts:
+        sampler._save_sample(POSTS_URL, html, force=True)  # 渲染正常但解析为空,刷新样本
     log.info("牛客面经解析出 %d 条", len(posts))
     return posts

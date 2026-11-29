@@ -133,13 +133,15 @@ class HttpFetcher:
                 log.warning("%s 请求异常:%s", url, exc)
         return None
 
-    def _save_sample(self, url: str, html: str) -> None:
+    def _save_sample(self, url: str, html: str, force: bool = False) -> None:
         if not config.SAVE_SAMPLES:
             return
         slug = re.sub(r"[^a-z0-9]+", "_", urlparse(url).path.lower()).strip("_")[:40] or "page"
         extra = re.sub(r"[^a-z0-9]+", "", urlparse(url).query.lower())[:20]
         path = config.SAMPLES_DIR / f"{self.sample_prefix}_{slug}{extra}.html"
-        # 样本只保留第一份,避免每次运行都覆盖磁盘
-        if not path.exists():
+        # 默认只保留第一份(避免每次运行都动磁盘/git);
+        # 解析出 0 条时强制覆盖(评审二 #6):页面改版后存档必须跟着更新,
+        # 否则离线测试全绿、线上解析已失效,还拿着改版前的页面排查。
+        if force or not path.exists():
             Path.write_text(path, html, encoding="utf-8")
-            log.info("样本已存档:%s", path.name)
+            log.info("样本已存档%s:%s", "(强制覆盖)" if force else "", path.name)

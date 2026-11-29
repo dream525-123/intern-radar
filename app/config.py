@@ -46,6 +46,15 @@ SAVE_SAMPLES = True      # 抓到的 HTML 存档到 data/samples/
 
 FRESH_DAYS = 7           # 新鲜度窗口(评审 #4):超过 N 天未见面的记录归档,不再展示
 
+# 产出骤降告警(评审二 #5):单源产出低于阈值,或比上次成功运行
+# 跌幅超过一半时,在输出与 run_log 中告警。选择器失效往往表现为
+# "抓取成功但条目骤减",不会触发失败退出,必须单独盯。
+MIN_ITEMS_PER_SOURCE = {
+    "nowcoder-jobs": 5,
+    "shixiseng": 5,
+    "nowcoder-posts": 3,
+}
+
 # —— 展示 ——
 EXCERPT_LEN = 80         # 面经摘要截取长度
 CONTENT_LEN = 2000       # 面经全文入库截取长度(供全文检索)

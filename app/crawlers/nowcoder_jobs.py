@@ -72,5 +72,8 @@ def fetch_jobs(fetcher: HttpFetcher | None = None) -> list[Job]:
         # 抛异常而不是返回 []:让上层能区分"抓取失败"和"解析结果为空"
         raise RuntimeError("牛客实习广场页面抓取失败")
     jobs = parse_jobs(html)
+    if not jobs:
+        # 页面大概率改版了,强制刷新样本供离线排查(评审二 #6)
+        fetcher._save_sample(JOBS_URL, html, force=True)
     log.info("牛客实习广场解析出 %d 个岗位", len(jobs))
     return jobs

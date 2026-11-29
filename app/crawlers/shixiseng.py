@@ -70,5 +70,7 @@ def fetch_jobs(fetcher: HttpFetcher | None = None) -> list[Job]:
     else:
         log.warning("页面中未找到字体地址,薪资保留原码点")
     jobs = parse_jobs(html, decode)
+    if not jobs:
+        fetcher._save_sample(JOBS_URL, html, force=True)  # 页面疑似改版,刷新样本
     log.info("实习僧解析出 %d 个岗位", len(jobs))
     return jobs

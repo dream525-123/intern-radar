@@ -23,6 +23,34 @@ SOURCES = {
 }
 
 
+def _warn_if_drop(conn, source: str, count: int, started: str,
+                  new_jobs: int = 0, new_posts: int = 0) -> None:
+    """产出骤降告警(评审二 #5):低于阈值或环比跌一半时记录到输出与 run_log。
+
+    只告警不失败——0 条走"全部失败/零产出"的退出逻辑,少量产出
+    可能是站点侧的正常波动,但必须让人看得见。
+    """
+    warnings: list[str] = []
+    floor = config.MIN_ITEMS_PER_SOURCE.get(source, 5)
+    if count < floor:
+        warnings.append(f"产出 {count} 条低于阈值 {floor},疑似选择器失效或页面改版")
+    prev = conn.execute(
+        """SELECT new_jobs, new_posts FROM run_log
+           WHERE source=? AND status='ok' ORDER BY id DESC LIMIT 1""",
+        (source,)).fetchone()  # 当前这次的日志还没写入,最新一行就是上一次
+    if prev is not None:
+        prev_count = prev["new_posts"] if source == "nowcoder-posts" else prev["new_jobs"]
+        if prev_count >= max(floor, 2) * 2 and count < prev_count * 0.5:
+            warnings.append(f"环比骤降:{prev_count} → {count}(跌幅超 50%)")
+    if warnings:
+        message = ";".join(warnings)
+        log_run(conn, source, "ok", started, new_jobs=new_jobs,
+                new_posts=new_posts, message=message)
+        print(f"   [WARN] {message}")
+    else:
+        log_run(conn, source, "ok", started, new_jobs=new_jobs, new_posts=new_posts)
+
+
 def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None) -> int:
     """抓取全部/指定源并入库。返回进程退出码。
 
@@ -54,15 +82,17 @@ def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None) -> int:
             if name == "nowcoder-posts":
                 posts = fetchers[name]()
                 new = save_posts(conn, posts)
-                log_run(conn, name, "ok", started, new_posts=new)
-                print(f"   新增 {new} 条面经(抓到 {len(posts)} 条)")
-                outcomes.append((name, "ok", len(posts)))
+                count = len(posts)
+                outcomes.append((name, "ok", count))
+                print(f"   新增 {new} 条面经(抓到 {count} 条)")
+                _warn_if_drop(conn, name, count, started, new_posts=new)
             else:
                 jobs = fetchers[name]()
                 new = save_jobs(conn, jobs)
-                log_run(conn, name, "ok", started, new_jobs=new)
-                print(f"   新增 {new} 条岗位(抓到 {len(jobs)} 条)")
-                outcomes.append((name, "ok", len(jobs)))
+                count = len(jobs)
+                outcomes.append((name, "ok", count))
+                print(f"   新增 {new} 条岗位(抓到 {count} 条)")
+                _warn_if_drop(conn, name, count, started, new_jobs=new)
         except Exception as exc:
             log_run(conn, name, "error", started, message=str(exc)[:500])
             print(f"   失败:{exc}")
