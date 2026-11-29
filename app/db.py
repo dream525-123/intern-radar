@@ -199,3 +199,5 @@ def log_run(conn: sqlite3.Connection, source: str, status: str,
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (source, started_at, now(), status, new_jobs, new_posts, message),
     )
+    # 日志必须立刻落盘:曾因依赖后续 save_* 的 commit,最后一条被回滚
+    conn.commit()
