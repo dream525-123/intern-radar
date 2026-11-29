@@ -41,9 +41,10 @@ DOMAIN_DELAY = {
 DEFAULT_DELAY = (3.0, 6.0)
 
 REQUEST_TIMEOUT = 15.0   # 单请求超时(秒)
-MAX_PAGES_PER_RUN = 15   # 单次运行每个列表最多翻页数(增量模式通常 1~2 页就停)
 MAX_RETRIES = 2          # 请求失败重试次数
 SAVE_SAMPLES = True      # 抓到的 HTML 存档到 data/samples/
+
+FRESH_DAYS = 7           # 新鲜度窗口(评审 #4):超过 N 天未见面的记录归档,不再展示
 
 # —— 展示 ——
 EXCERPT_LEN = 80         # 面经摘要截取长度

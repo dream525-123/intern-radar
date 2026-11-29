@@ -7,7 +7,7 @@
 下线岗位由 archive_stale 按新鲜度窗口移入归档表,主表只留活跃数据。
 """
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .config import DB_PATH
@@ -55,6 +55,37 @@ CREATE TABLE IF NOT EXISTS run_log (
     new_jobs     INTEGER DEFAULT 0,
     new_posts    INTEGER DEFAULT 0,
     message      TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS jobs_archive (
+    id INTEGER PRIMARY KEY,
+    source       TEXT NOT NULL,
+    src_id       TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    company      TEXT DEFAULT '',
+    city         TEXT DEFAULT '',
+    salary       TEXT DEFAULT '',
+    days_per_week TEXT DEFAULT '',
+    duration     TEXT DEFAULT '',
+    tags         TEXT DEFAULT '',
+    url          TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    archived_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS posts_archive (
+    id INTEGER PRIMARY KEY,
+    source       TEXT NOT NULL,
+    src_id       TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    author       TEXT DEFAULT '',
+    category     TEXT DEFAULT '',
+    company      TEXT DEFAULT '',
+    excerpt      TEXT DEFAULT '',
+    publish_time TEXT DEFAULT '',
+    url          TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    archived_at  TEXT NOT NULL
 );
 """
 
@@ -131,6 +162,32 @@ def upsert_post(conn: sqlite3.Connection, post: Post) -> bool:
          post.publish_time, ts, post.source, post.src_id),
     )
     return False
+
+
+def archive_stale(conn: sqlite3.Connection, days: int) -> int:
+    """把超过新鲜度窗口(连续 days 天没再见面)的记录移入归档表。
+
+    源站撤下的岗位/面经由此从展示层消失,但历史保留在 *_archive
+    供日后分析。返回归档的总条数。
+    """
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    ts = now()
+    cols_j = ("source, src_id, title, company, city, salary, days_per_week,"
+              " duration, tags, url, first_seen_at, last_seen_at")
+    cols_p = ("source, src_id, title, author, category, company, excerpt,"
+              " publish_time, url, first_seen_at, last_seen_at")
+    conn.execute(
+        f"INSERT INTO jobs_archive ({cols_j}, archived_at) "
+        f"SELECT {cols_j}, ? FROM jobs WHERE last_seen_at < ?", (ts, cutoff))
+    n_jobs = conn.execute("SELECT changes()").fetchone()[0]
+    conn.execute(f"DELETE FROM jobs WHERE last_seen_at < ?", (cutoff,))
+    conn.execute(
+        f"INSERT INTO posts_archive ({cols_p}, archived_at) "
+        f"SELECT {cols_p}, ? FROM posts WHERE last_seen_at < ?", (ts, cutoff))
+    n_posts = conn.execute("SELECT changes()").fetchone()[0]
+    conn.execute(f"DELETE FROM posts WHERE last_seen_at < ?", (cutoff,))
+    conn.commit()
+    return n_jobs + n_posts
 
 
 def log_run(conn: sqlite3.Connection, source: str, status: str,
