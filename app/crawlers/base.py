@@ -58,8 +58,14 @@ def _load_robots(netloc_origin: str) -> tuple[str, urllib.robotparser.RobotFileP
     return "parsed", rp
 
 
-def robots_allows(url: str) -> bool:
-    """查询目标站 robots.txt 是否允许抓取该路径。结果按域名缓存。"""
+def robots_allows(url: str, user_agent: str | None = None) -> bool:
+    """查询目标站 robots.txt 是否允许抓取该路径。结果按域名缓存。
+
+    user_agent 必须传"实际发出请求的那个 UA"(评审 #5):
+    httpx 爬虫用 config.REQUEST_HEADERS 的 UA,无头浏览器用 BROWSER_UA,
+    两者都要各自过一遍 robots 判定,避免"检查用 A、请求用 B"的错位。
+    """
+    ua = user_agent or config.REQUEST_HEADERS["User-Agent"]
     parsed = urlparse(url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
     if origin not in _robots_cache:
@@ -67,7 +73,7 @@ def robots_allows(url: str) -> bool:
     state, rp = _robots_cache[origin]
     if state != "parsed":
         return state == "allow_all"
-    return rp.can_fetch(config.REQUEST_HEADERS["User-Agent"], url)
+    return rp.can_fetch(ua, url)
 
 
 def polite_delay(url: str) -> None:
@@ -82,6 +88,7 @@ class HttpFetcher:
 
     def __init__(self, sample_prefix: str):
         self.sample_prefix = sample_prefix
+        self._ua = config.REQUEST_HEADERS["User-Agent"]
         self._client = httpx.Client(
             headers=config.REQUEST_HEADERS,
             timeout=config.REQUEST_TIMEOUT,
@@ -90,7 +97,7 @@ class HttpFetcher:
 
     def get(self, url: str, save_sample: bool = True) -> str | None:
         """GET 一个页面,返回 HTML 文本。失败重试,最终失败返回 None。"""
-        if not robots_allows(url):
+        if not robots_allows(url, self._ua):
             log.warning("robots.txt 不允许抓取,跳过:%s", url)
             return None
         for attempt in range(1, config.MAX_RETRIES + 2):
@@ -113,7 +120,7 @@ class HttpFetcher:
 
     def get_bytes(self, url: str) -> bytes | None:
         """GET 二进制资源(字体文件等)。同样限速 + 重试 + robots 检查。"""
-        if not robots_allows(url):
+        if not robots_allows(url, self._ua):
             log.warning("robots.txt 不允许抓取,跳过:%s", url)
             return None
         for _ in range(config.MAX_RETRIES + 1):

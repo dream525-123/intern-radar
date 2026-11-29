@@ -28,6 +28,17 @@ _WS = re.compile(r"\s+")
 # 字体解码失败的兜底校验(评审 #3):残留的 PUA 区码点一律剔除,
 # 让 upsert 的"空值不覆盖"逻辑接管,避免乱码污染或误存。
 _PUA_RE = re.compile(r"[\uE000-\uF8FF]")
+# ASCII 技术词用词边界匹配,防止 "Java" 误命中 "JavaScript"(评审 #5)
+_ASCII_KW = re.compile(r"^[A-Za-z0-9+#./]+$")
+
+
+def _keyword_pattern(keyword: str) -> re.Pattern | None:
+    """ASCII 关键词编译成带前后边界的正则;中文关键词用子串匹配即可。"""
+    if not _ASCII_KW.fullmatch(keyword):
+        return None
+    return re.compile(
+        r"(?<![A-Za-z0-9+#])" + re.escape(keyword) + r"(?![A-Za-z0-9+#])",
+        re.IGNORECASE)
 
 
 def clean_text(text: str | None) -> str:
@@ -39,9 +50,22 @@ def clean_text(text: str | None) -> str:
 
 
 def classify(title: str) -> tuple[str, ...]:
-    """按关键词给岗位打方向标签。"""
-    hits = [d for d, kws in DIRECTION_KEYWORDS.items()
-            if any(kw.lower() in title.lower() for kw in kws)]
+    """按关键词给岗位打方向标签。
+
+    ASCII 词(Java/Go/C++...)带词边界,避免 JavaScript 命中 Java
+    这类误判;中文词无边界概念,子串匹配。
+    """
+    hits = []
+    for direction, keywords in DIRECTION_KEYWORDS.items():
+        for kw in keywords:
+            pattern = _keyword_pattern(kw)
+            if pattern is not None:
+                matched = pattern.search(title)
+            else:
+                matched = kw.lower() in title.lower()
+            if matched:
+                hits.append(direction)
+                break
     return tuple(hits)
 
 

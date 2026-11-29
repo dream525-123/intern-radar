@@ -2,15 +2,18 @@
 
 面经频道(https://www.nowcoder.com/interview/center)是 SPA:
 - 无公开无签名接口,逆向脆弱 → 用无头浏览器渲染后解析(取舍见 base.py/browser.py)
-- 无限滚动加载,滚动 3 轮约 30 条,低频运行足够
-卡片结构(渲染后):
-  卡片根 div.tw-px-5.tw-pb-5
-  ├── 作者行(div.tw-h-9):作者名 + 相对时间 + 学校/头衔标签
-  ├── 标题行(div.tw-mb-1):如 "小红书 Agent平台研发 实习"
-  └── 内容 div#feed-post-content-<id> > a.feed-text > 摘要文本
+- 无限滚动加载,按"条目数增长"自适应滚动(browser.py),一般 30 条上下
+
+解析锚点说明:内容块的 id 前缀 feed-post-content- 是最稳定锚点;
+标题/作者行目前还依赖两个样式类(tw-mb-1 / tw-h-9),如失效
+会先在"作者行回退"里退化匹配,页面改版时优先更新样本再调解析器。
+
+页面上的时间是"3 天前 / 今天 15:31"这类相对表达,入库前统一
+解析为绝对时间(北京时间,带时区),否则快照会随时间失真。
 """
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 
 import parsel
 
@@ -21,9 +24,49 @@ from .browser import render_html
 log = logging.getLogger("intern-radar")
 
 POSTS_URL = "https://www.nowcoder.com/interview/center"
+_BJ = timezone(timedelta(hours=8))  # 牛客页面时间均为北京时间
 
 _POST_ID = re.compile(r"feed-post-content-(\d+)")
-_REL_TIME = re.compile(r"(刚刚|\d+ ?(?:秒|分钟|小时)前|今天 ?\d{2}:\d{2}|昨天 ?\d{2}:\d{2}|\d+ ?天前|\d{2}-\d{2})")
+_REL_TIME = re.compile(
+    r"(刚刚|\d+ ?(?:秒|分钟|小时)前|今天 ?(\d{2}:\d{2})|昨天 ?(\d{2}:\d{2})|(\d+) ?天前|(\d{2})-(\d{2}))")
+
+
+def parse_relative_time(text: str, now_bj: datetime | None = None) -> str | None:
+    """把源站相对时间解析为带时区的绝对时间(ISO,北京时间)。
+
+    解析不出返回 None,调用方保留原文,不让相对字符串进库存。
+    """
+    now_bj = now_bj or datetime.now(_BJ)
+    m = _REL_TIME.search(text)
+    if not m:
+        return None
+    if m.group(1) == "刚刚":
+        return now_bj.isoformat(timespec="seconds")
+    if "秒" in m.group(1) or "分钟" in m.group(1):
+        n = int(re.search(r"\d+", m.group(1)).group())
+        return (now_bj - timedelta(seconds=n if "秒" in m.group(1) else n * 60)
+                ).isoformat(timespec="seconds")
+    if "小时" in m.group(1):
+        return (now_bj - timedelta(hours=int(m.group(1).split()[0]))).isoformat(timespec="seconds")
+    if m.group(2):  # 今天 HH:MM
+        h, mi = map(int, m.group(2).split(":"))
+        return now_bj.replace(hour=h, minute=mi, second=0, microsecond=0).isoformat(timespec="seconds")
+    if m.group(3):  # 昨天 HH:MM
+        h, mi = map(int, m.group(3).split(":"))
+        return (now_bj - timedelta(days=1)).replace(
+            hour=h, minute=mi, second=0, microsecond=0).isoformat(timespec="seconds")
+    if m.group(4):  # N 天前
+        return (now_bj - timedelta(days=int(m.group(4)))).isoformat(timespec="seconds")
+    # MM-DD:默认今年;若解析出的日期在未来(跨年帖子),按去年处理
+    month, day = int(m.group(5)), int(m.group(6))
+    try:
+        dt = now_bj.replace(month=month, day=day, hour=12, minute=0,
+                            second=0, microsecond=0)
+        if dt > now_bj:
+            dt = dt.replace(year=dt.year - 1)
+        return dt.isoformat(timespec="seconds")
+    except ValueError:
+        return None
 
 
 def parse_posts(html: str) -> list[Post]:
@@ -44,15 +87,18 @@ def parse_posts(html: str) -> list[Post]:
         ).strip()
         if not title:
             continue
-        # 作者行在卡片根(祖父层)下
+        # 作者行在卡片根(祖父层)下;样式类失效时回退:找含相对时间表达的兄弟行
         author = ""
         publish_time = ""
-        for row in node.xpath('../../div[contains(@class,"tw-h-9")]'):
+        rows = node.xpath('../../div[contains(@class,"tw-h-9")]')
+        if not rows:
+            rows = node.xpath('../../preceding-sibling::div[.//text()]')
+        for row in rows:
             row_text = "".join(row.xpath(".//text()").getall())
             tm = _REL_TIME.search(row_text)
             if not tm:
                 continue
-            publish_time = tm.group(1)
+            publish_time = parse_relative_time(row_text) or tm.group(1)
             author = row_text[:tm.start()].strip().split()[0] if row_text[:tm.start()].strip() else ""
             break
         content = "".join(
@@ -81,8 +127,9 @@ def _guess_company(title: str) -> str:
     return token
 
 
-def fetch_posts(scroll_rounds: int = 3) -> list[Post]:
-    html = render_html(POSTS_URL, settle_ms=4000, scroll_rounds=scroll_rounds)
+def fetch_posts(scroll_rounds: int = 5) -> list[Post]:
+    html = render_html(POSTS_URL, wait_selector="[id^=feed-post-content-]",
+                       scroll_rounds=scroll_rounds)
     if not html:
         raise RuntimeError("牛客面经频道渲染失败")
     from .base import HttpFetcher  # 复用样本存档逻辑

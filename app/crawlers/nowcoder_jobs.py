@@ -18,6 +18,9 @@ JOBS_URL = "https://www.nowcoder.com/jobs/intern/center"
 
 # info 位里常见的高亮运营标签(带图标的那些),不算城市
 _HIGHLIGHT_WORDS = {"助力简历加分", "HR刚处理简历", "急招", "热招", "直达官网"}
+# 会出现在城市位置的非城市文本(评审 #5):遇到就跳过,别当城市入库
+_NON_CITY_WORDS = {"经验不限", "应届生", "应届毕业生", "应届", "全国", "可远程",
+                   "线上", "远程", "兼职", "全职"}
 
 _DETAIL_ID = re.compile(r"/jobs/detail/(\d+)")
 
@@ -40,7 +43,7 @@ def parse_jobs(html: str) -> list[Job]:
             if node.xpath(".//img"):
                 continue
             text = "".join(node.xpath(".//text()").getall()).strip()
-            if not text or text in _HIGHLIGHT_WORDS:
+            if not text or text in _HIGHLIGHT_WORDS or text in _NON_CITY_WORDS:
                 continue
             if "天/周" in text:
                 days = text
