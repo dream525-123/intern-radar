@@ -26,7 +26,16 @@ POSTS_LIMIT = 1500   # 导出最近 1500 条面经
 FEED_SIZE = 50       # RSS 只放最近 50 条
 
 
-def export_snapshot(db_path: Path = config.DB_PATH) -> Path:
+def export_snapshot(db_path: Path = config.DB_PATH,
+                    out_dir: Path | None = None) -> Path:
+    """导出三个站点产物到 out_dir(默认真实 site/ 目录)。
+
+    out_dir 参数是给测试用的隔离口:测试必须传 tmp_path,
+    否则会像评审四那样把测试数据写进真实交付物。
+    """
+    out_path = Path(out_dir) if out_dir else config.PROJECT_ROOT / "site"
+    out_path.mkdir(parents=True, exist_ok=True)
+
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
@@ -54,12 +63,11 @@ def export_snapshot(db_path: Path = config.DB_PATH) -> Path:
         "jobs": jobs,
         "posts": posts,
     }
-    out = config.PROJECT_ROOT / "site" / "data.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
+    out = out_path / "data.json"
     out.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
                    encoding="utf-8")
-    _write_csv(jobs)
-    _write_feed(posts)
+    _write_csv(jobs, out_path)
+    _write_feed(posts, out_path)
     log.info("快照:%d 岗位 + %d 面经 -> %s(含 CSV/RSS)", len(jobs), len(posts), out)
     return out
 
@@ -69,9 +77,9 @@ CSV_HEADERS = ["source", "src_id", "title", "company", "city", "salary",
                "duration", "tags", "url", "first_seen_at"]
 
 
-def _write_csv(jobs: list[dict]) -> Path:
+def _write_csv(jobs: list[dict], out_path: Path) -> Path:
     """岗位数据导出 CSV(utf-8-sig 带 BOM,Excel 直接打开不乱码)。"""
-    path = config.PROJECT_ROOT / "site" / "jobs.csv"
+    path = out_path / "jobs.csv"
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow(CSV_HEADERS)
@@ -80,9 +88,9 @@ def _write_csv(jobs: list[dict]) -> Path:
     return path
 
 
-def _write_feed(posts: list[dict]) -> Path:
+def _write_feed(posts: list[dict], out_path: Path) -> Path:
     """面经 RSS 2.0(最新 50 条),供阅读器订阅。"""
-    path = config.PROJECT_ROOT / "site" / "feed.xml"
+    path = out_path / "feed.xml"
     items = []
     for p in posts[:FEED_SIZE]:
         dt = (p.get("publish_time") or p.get("first_seen_at") or "").strip()

@@ -126,15 +126,15 @@ def test_enrich_details_updates_content(conn, monkeypatch):
 # ---------- 小项:快照时间 UTC ----------
 
 def test_snapshot_generated_at_utc(tmp_path):
-    from app import config
+    """评审四紧急项的回归:导出必须落在 out_dir,
+    曾经只隔离了 DB_PATH、没隔离输出目录,测试数据污染了真实 site/。"""
     db = tmp_path / "s.db"
     conn = connect(db)
     save_jobs(conn, [Job(source="t", src_id="1", title="x", url="https://x/1")])
-    monkey = pytest.MonkeyPatch()
-    monkey.setattr(config, "DB_PATH", db)
-    try:
-        out = export_snapshot(db)
-    finally:
-        monkey.undo()
+    sandbox = tmp_path / "site"
+    out = export_snapshot(db, out_dir=sandbox)
     data = json.loads(out.read_text(encoding="utf-8"))
     assert data["generated_at"].endswith("+00:00")
+    assert data["stats"]["jobs_total"] == 1
+    # 三个产物都只存在于沙箱,不写真实 site/
+    assert sorted(p.name for p in sandbox.iterdir()) == ["data.json", "feed.xml", "jobs.csv"]
