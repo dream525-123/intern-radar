@@ -19,7 +19,7 @@ for _d in (DATA_DIR, SAMPLES_DIR, FONTS_DIR):
 # 若站点对非浏览器 UA 返回 403,再把 DISGUISE_UA 改为 True 降级处理。
 PROJECT_UA = (
     "intern-radar/0.1 (student project; low-frequency crawling of public "
-    "list pages; https://github.com/yourname/intern-radar)"
+    "list pages; https://github.com/dream525-123/intern-radar)"
 )
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
