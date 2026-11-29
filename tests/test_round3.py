@@ -151,6 +151,20 @@ def test_failed_detail_marked_empty(conn, monkeypatch):
     assert row["detail_status"] == "empty" and row["detail_fetched_at"]
 
 
+def test_crawl_after_enrich_keeps_full_content(conn):
+    """部署后发现的 bug 回归:列表预览(~130 字)曾在每轮抓取时
+    通过 upsert 覆盖已补抓的详情全文——COALESCE 只防空值不防更短的值。
+    detail_status 让 enrich 不再重抓后,这个覆盖就变成了永久丢失。"""
+    save_posts(conn, [Post(source="nowcoder", src_id="1", title="面经",
+                           url="https://x/1", content="预览文字")])
+    assert update_post_content(conn, "nowcoder", "1", "补抓的详情全文" * 100)
+    # 下一轮列表抓取,同一帖子的预览文本再次入库
+    save_posts(conn, [Post(source="nowcoder", src_id="1", title="面经",
+                           url="https://x/1", content="预览文字")])
+    row = conn.execute("SELECT content FROM posts WHERE src_id='1'").fetchone()
+    assert len(row["content"]) > 500  # 全文保留,未被预览覆盖
+
+
 # ---------- 评审四:订阅推送 ----------
 
 def test_notify_matches_and_webhook(conn, monkeypatch):

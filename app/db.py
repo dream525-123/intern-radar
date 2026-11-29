@@ -304,12 +304,16 @@ def upsert_post(conn: sqlite3.Connection, post: Post) -> bool:
                category=COALESCE(NULLIF(?, ''), category),
                company=COALESCE(NULLIF(?, ''), company),
                excerpt=COALESCE(NULLIF(?, ''), excerpt),
-               content=COALESCE(NULLIF(?, ''), content),
+               content=CASE
+                   WHEN length(COALESCE(?, '')) >= length(COALESCE(content, ''))
+                   THEN COALESCE(?, '')
+                   ELSE content END,
                publish_time=COALESCE(NULLIF(?, ''), publish_time),
                last_seen_at=?
            WHERE source=? AND src_id=?""",
         (post.title, post.author, post.category, post.company, post.excerpt,
-         post.content, post.publish_time, ts, post.source, post.src_id),
+         post.content, post.content, post.publish_time, ts,
+         post.source, post.src_id),
     )
     row = conn.execute(
         "SELECT id, title, content FROM posts WHERE source=? AND src_id=?",
