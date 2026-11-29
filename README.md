@@ -7,7 +7,7 @@
 - **双源实习岗位**:牛客实习广场 + 实习僧,自动去重合并,按关键词/城市/技术方向/来源筛选
 - **面经频道**:牛客面经(含笔试题、面试题原文),支持标题/公司/正文全文搜索;列表预览过短的帖子**低频补抓详情页正文**(每轮限量 5 条)
 - **洞察页**:城市 × 平均日薪条形图、近 30 天岗位收录趋势(纯 SVG,零依赖)
-- **订阅与导出**:面经 RSS(`feed.xml`)、岗位数据 CSV(`jobs.csv`,带 BOM,Excel 直接打开)
+- **订阅与导出**:面经 RSS(`feed.xml`)、岗位数据 CSV(`jobs.csv`,带 BOM,Excel 直接打开)、**关键词订阅推送**(企业微信/邮件,可选)
 - **技术方向自动归类**:标题关键词(ASCII 词带边界,JavaScript 不会误判成 Java)
 - **JSON API**:`/api/v1/jobs`、`/api/v1/posts`(关键词走 FTS5 全文检索,分词匹配)、`/api/v1/runs`(抓取历史与健康度)、`/api/v1/stats`
 - **薪资结构化 + 速览**:`300-500/天` 解析为 min/max/周期入库,站点筛选结果实时显示平均日薪
@@ -32,6 +32,18 @@ python -m app.cli serve            # http://127.0.0.1:8000
 pip install -r requirements-dev.txt   # pytest 是开发依赖
 pytest tests/ -v
 ```
+
+## 可选:关键词订阅推送
+
+默认完全休眠。想让新岗位主动找上门,在 **GitHub 仓库 Settings → Secrets and variables → Actions** 配置环境变量即可(本地运行则 export 同名变量):
+
+| 变量 | 说明 |
+|---|---|
+| `NOTIFY_KEYWORDS` | 逗号分隔关键词,如 `Java,大模型,上海` |
+| `NOTIFY_WECHAT_WEBHOOK` | 企业微信群机器人 webhook 地址(任选其一) |
+| `NOTIFY_SMTP_HOST` / `NOTIFY_SMTP_PORT` / `NOTIFY_SMTP_USER` / `NOTIFY_SMTP_PASS` / `NOTIFY_EMAIL_TO` | SMTP 邮件渠道(任选其一) |
+
+每次抓取成功后,对最近 24 小时收录的新岗位按关键词匹配,命中即推送(单次至多 20 条,防止关键词太宽刷屏)。未配置时零副作用。
 
 ## 定时运行
 
