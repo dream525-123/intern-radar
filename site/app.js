@@ -1,42 +1,82 @@
 /* 静态站渲染逻辑:读 data.json,前端完成筛选/搜索/分页。
-   数据量级(几千条)下全量内存过滤完全够用,不需要后端。 */
+   数据量级(几千条)下全量内存过滤完全够用,不需要后端。
+   - 筛选/页码/标签页状态写入 URL query,可分享、可回退(评审 #8)
+   - data.json 加载失败显示错误与重试入口,不再永远"加载中"
+   - 链接只放行 http(s),防止 javascript: 伪协议注入 */
 "use strict";
 
 const PER_PAGE = 30;
 const TAGS = ["后端", "前端", "算法/大模型", "客户端", "测试", "数据",
               "运维/SRE", "安全", "产品/运营", "硬件/嵌入式"];
-let DATA = null;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sourceName = (s) => (s === "nowcoder" ? "牛客" : s === "shixiseng" ? "实习僧" : s);
-
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u)) ? esc(u) : "#");
+const formatDay = (iso) => {
+  const d = new Date(iso);
+  return isNaN(d) ? esc(String(iso || "").slice(0, 10))
+    : d.toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" });
+};
 function chip(text, cls = "chip") {
   return `<span class="${cls}">${esc(text)}</span>`;
 }
 
+let DATA = null;
+let state = { tab: "jobs", jq: "", jcity: "", jtag: "", jsource: "", jp: 1,
+              pq: "", pp: 1 };
+
+function readStateFromUrl() {
+  const q = new URLSearchParams(location.search);
+  state.tab = q.get("tab") === "posts" ? "posts" : "jobs";
+  state.jq = q.get("q") || ""; state.jcity = q.get("city") || "";
+  state.jtag = q.get("tag") || ""; state.jsource = q.get("source") || "";
+  state.jp = Math.max(1, parseInt(q.get("page"), 10) || 1);
+  state.pq = q.get("pq") || "";
+  state.pp = Math.max(1, parseInt(q.get("ppage"), 10) || 1);
+}
+
+function writeStateToUrl() {
+  const q = new URLSearchParams();
+  if (state.tab !== "jobs") q.set("tab", state.tab);
+  if (state.jq) q.set("q", state.jq);
+  if (state.jcity) q.set("city", state.jcity);
+  if (state.jtag) q.set("tag", state.jtag);
+  if (state.jsource) q.set("source", state.jsource);
+  if (state.jp > 1) q.set("page", state.jp);
+  if (state.pq) q.set("pq", state.pq);
+  if (state.pp > 1) q.set("ppage", state.pp);
+  const qs = q.toString();
+  history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
+}
+
+function pagerHtml(page, pages, param) {
+  if (pages <= 1) return "";
+  const link = (p, label) =>
+    `<a href="#" data-pager="${param}:${p}">${label}</a>`;
+  return `${page > 1 ? link(page - 1, "上一页") : ""}
+    <span>${page} / ${pages}</span>
+    ${page < pages ? link(page + 1, "下一页") : ""}`;
+}
+
 function renderJobs() {
-  const q = $("job-q").value.trim().toLowerCase();
-  const city = $("job-city").value;
-  const tag = $("job-tag").value;
-  const source = $("job-source").value;
+  const kw = state.jq.trim().toLowerCase();
   const all = DATA.jobs.filter((j) =>
-    (!q || (j.title + " " + j.company).toLowerCase().includes(q)) &&
-    (!city || j.city === city) &&
-    (!tag || (j.tags || "").split(",").includes(tag)) &&
-    (!source || j.source === source));
+    (!kw || (j.title + " " + j.company).toLowerCase().includes(kw)) &&
+    (!state.jcity || j.city === state.jcity) &&
+    (!state.jtag || (j.tags || "").split(",").includes(state.jtag)) &&
+    (!state.jsource || j.source === state.jsource));
 
   $("job-total").textContent = `共 ${all.length} 条`;
   const pages = Math.max(1, Math.ceil(all.length / PER_PAGE));
-  const page = Math.min(currentJobPage, pages);
-  currentJobPage = page;
-  const rows = all.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  state.jp = Math.min(state.jp, pages);
+  const rows = all.slice((state.jp - 1) * PER_PAGE, state.jp * PER_PAGE);
 
   $("job-list").innerHTML = rows.length ? rows.map((j) => `
     <div class="card">
       <div class="row-main">
-        <a class="title" href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a>
+        <a class="title" href="${safeUrl(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a>
         <span class="salary">${esc(j.salary || "薪资面议")}</span>
       </div>
       <div class="meta">
@@ -46,87 +86,119 @@ function renderJobs() {
         ${j.duration ? chip(j.duration) : ""}
         ${(j.tags || "").split(",").filter(Boolean).map((t) => chip(t, "chip chip-tag")).join("")}
         ${chip(sourceName(j.source), "chip chip-src")}
-        <span class="seen">收录于 ${esc((j.first_seen_at || "").slice(0, 10))}</span>
+        <span class="seen">收录于 ${formatDay(j.first_seen_at)}</span>
       </div>
     </div>`).join("")
     : `<p class="empty">没有匹配的岗位</p>`;
-
-  $("job-pager").innerHTML = pages > 1 ? `
-    ${page > 1 ? `<a href="#" data-p="${page - 1}">上一页</a>` : ""}
-    <span>${page} / ${pages}</span>
-    ${page < pages ? `<a href="#" data-p="${page + 1}">下一页</a>` : ""}` : "";
+  $("job-pager").innerHTML = pagerHtml(state.jp, pages, "jp");
 }
 
 function renderPosts() {
-  const q = $("post-q").value.trim().toLowerCase();
+  const kw = state.pq.trim().toLowerCase();
   const all = DATA.posts.filter((p) =>
-    !q || ((p.title + " " + (p.company || "")) + " " + p.excerpt).toLowerCase().includes(q));
+    !kw || ((p.title + " " + (p.company || "")).toLowerCase() + " " + p.excerpt.toLowerCase()).includes(kw));
   $("post-total").textContent = `共 ${all.length} 条`;
   const pages = Math.max(1, Math.ceil(all.length / PER_PAGE));
-  const page = Math.min(currentPostPage, pages);
-  currentPostPage = page;
-  const rows = all.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  state.pp = Math.min(state.pp, pages);
+  const rows = all.slice((state.pp - 1) * PER_PAGE, state.pp * PER_PAGE);
 
   $("post-list").innerHTML = rows.length ? rows.map((p) => `
     <div class="card">
-      <a class="title" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>
+      <a class="title" href="${safeUrl(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>
       <p class="excerpt">${esc(p.excerpt)}</p>
       <div class="meta">
         ${p.company ? `<span class="company">${esc(p.company)}</span>` : ""}
         ${p.category ? chip(p.category, "chip chip-tag") : ""}
         ${p.author ? chip(p.author) : ""}
-        ${p.publish_time ? chip(p.publish_time) : ""}
+        ${p.publish_time ? chip(formatDay(p.publish_time)) : ""}
         ${chip(sourceName(p.source) + "面经", "chip chip-src")}
-        <span class="seen">收录于 ${esc((p.first_seen_at || "").slice(0, 10))}</span>
+        <span class="seen">收录于 ${formatDay(p.first_seen_at)}</span>
       </div>
     </div>`).join("")
     : `<p class="empty">没有匹配的面经</p>`;
-
-  $("post-pager").innerHTML = pages > 1 ? `
-    ${page > 1 ? `<a href="#" data-p="${page - 1}">上一页</a>` : ""}
-    <span>${page} / ${pages}</span>
-    ${page < pages ? `<a href="#" data-p="${page + 1}">下一页</a>` : ""}` : "";
+  $("post-pager").innerHTML = pagerHtml(state.pp, pages, "pp");
 }
 
-let currentJobPage = 1;
-let currentPostPage = 1;
-
-function switchTab(name) {
+function applyStateToControls() {
+  $("job-q").value = state.jq; $("job-city").value = state.jcity;
+  $("job-tag").value = state.jtag; $("job-source").value = state.jsource;
+  $("post-q").value = state.pq;
   document.querySelectorAll("nav a[data-tab]").forEach((a) =>
-    a.classList.toggle("active", a.dataset.tab === name));
-  $("tab-jobs").hidden = name !== "jobs";
-  $("tab-posts").hidden = name !== "posts";
+    a.classList.toggle("active", a.dataset.tab === state.tab));
+  $("tab-jobs").hidden = state.tab !== "jobs";
+  $("tab-posts").hidden = state.tab !== "posts";
 }
 
-async function init() {
-  const resp = await fetch("data.json");
-  DATA = await resp.json();
-  const genAt = (DATA.generated_at || "").replace("T", " ");
-  $("meta-line").textContent =
-    `岗位 ${DATA.stats.jobs_total} 条 · 面经 ${DATA.stats.posts_total} 条 · 快照生成于 ${genAt}(Actions 每日自动更新)`;
+function renderAll() {
+  applyStateToControls();
+  writeStateToUrl();
+  if (DATA) { renderJobs(); renderPosts(); }
+}
 
-  const cities = [...new Set(DATA.jobs.map((j) => j.city).filter(Boolean))].sort();
-  $("job-city").insertAdjacentHTML("beforeend",
-    cities.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join(""));
-  $("job-tag").insertAdjacentHTML("beforeend",
-    TAGS.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join(""));
+function showError(message) {
+  $("meta-line").innerHTML =
+    `${esc(message)} <button id="retry-btn" type="button">重试</button>`;
+  $("job-list").innerHTML = "";
+  $("post-list").innerHTML = "";
+  $("retry-btn").addEventListener("click", init);
+}
 
-  $("job-filter").addEventListener("submit", (e) => { e.preventDefault(); currentJobPage = 1; renderJobs(); });
-  $("post-filter").addEventListener("submit", (e) => { e.preventDefault(); currentPostPage = 1; renderPosts(); });
-  for (const id of ["job-city", "job-tag", "job-source"]) {
-    $(id).addEventListener("change", () => { currentJobPage = 1; renderJobs(); });
+async function loadData() {
+  $("meta-line").textContent = "数据加载中…";
+  try {
+    const resp = await fetch("data.json");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    DATA = await resp.json();
+    const genAt = (DATA.generated_at || "").replace("T", " ");
+    $("meta-line").textContent =
+      `岗位 ${DATA.stats.jobs_total} 条 · 面经 ${DATA.stats.posts_total} 条 · 快照生成于 ${genAt}(Actions 每日自动更新)`;
+    const cities = [...new Set(DATA.jobs.map((j) => j.city).filter(Boolean))].sort();
+    $("job-city").insertAdjacentHTML("beforeend",
+      cities.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join(""));
+    $("job-tag").insertAdjacentHTML("beforeend",
+      TAGS.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join(""));
+    renderAll();
+  } catch (err) {
+    showError(`数据加载失败:${err.message}。请刷新或点击重试;若持续失败请到 GitHub 提 issue。`);
   }
-  $("job-pager").addEventListener("click", (e) => {
-    if (e.target.dataset.p) { e.preventDefault(); currentJobPage = +e.target.dataset.p; renderJobs(); }
-  });
-  $("post-pager").addEventListener("click", (e) => {
-    if (e.target.dataset.p) { e.preventDefault(); currentPostPage = +e.target.dataset.p; renderPosts(); }
-  });
-  document.querySelectorAll("nav a[data-tab]").forEach((a) =>
-    a.addEventListener("click", (e) => { e.preventDefault(); switchTab(a.dataset.tab); }));
+}
 
-  renderJobs();
-  renderPosts();
+let listenersBound = false;
+
+function init() {
+  readStateFromUrl();
+  if (!listenersBound) {  // 重试只重新拉数据,不重复注册监听
+    listenersBound = true;
+    $("job-filter").addEventListener("submit", (e) => {
+      e.preventDefault();
+      state.jq = $("job-q").value; state.jp = 1; renderAll();
+    });
+    $("post-filter").addEventListener("submit", (e) => {
+      e.preventDefault();
+      state.pq = $("post-q").value; state.pp = 1; renderAll();
+    });
+    for (const id of ["job-city", "job-tag", "job-source"]) {
+      $(id).addEventListener("change", () => {
+        state.jcity = $("job-city").value; state.jtag = $("job-tag").value;
+        state.jsource = $("job-source").value; state.jp = 1;
+        renderAll();
+      });
+    }
+    $("job-pager").addEventListener("click", (e) => {
+      if (e.target.dataset.pager) { e.preventDefault();
+        state.jp = +e.target.dataset.pager.split(":")[1]; renderAll(); }
+    });
+    $("post-pager").addEventListener("click", (e) => {
+      if (e.target.dataset.pager) { e.preventDefault();
+        state.pp = +e.target.dataset.pager.split(":")[1]; renderAll(); }
+    });
+    document.querySelectorAll("nav a[data-tab]").forEach((a) =>
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        state.tab = a.dataset.tab; renderAll();
+      }));
+  }
+  loadData();
 }
 
 init();

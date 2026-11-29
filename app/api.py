@@ -3,6 +3,7 @@
 查询都走同一个 SQLite 文件,连接按请求开关(SQLite 单写多读,量级足够)。
 """
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Query, Request
@@ -30,18 +31,24 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+def escape_like(value: str) -> str:
+    """转义 LIKE 通配符(评审 #8):用户输入 % / _ / \\ 按字面匹配。"""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _build_filters(params: list[tuple[str, str, str]]) -> tuple[str, list]:
-    """把 [(列名, 运算, 值), ...] 拼成 WHERE 子句。"""
+    """把 [(列名, 运算, 值), ...] 拼成 WHERE 子句。LIKE 统一走 ESCAPE。"""
     clauses, args = [], []
     for col, op, value in params:
         if not value:
             continue
         if op == "like_pair":
-            clauses.append(f"({col} LIKE ? OR company LIKE ?)")
-            args += [f"%{value}%", f"%{value}%"]
+            clauses.append(
+                f"({col} LIKE ? ESCAPE '\\' OR company LIKE ? ESCAPE '\\')")
+            args += [f"%{escape_like(value)}%", f"%{escape_like(value)}%"]
         elif op == "like":
-            clauses.append(f"{col} LIKE ?")
-            args.append(f"%{value}%")
+            clauses.append(f"{col} LIKE ? ESCAPE '\\'")
+            args.append(f"%{escape_like(value)}%")
         else:  # eq
             clauses.append(f"{col} = ?")
             args.append(value)
@@ -133,19 +140,17 @@ def api_posts(q: str = "", source: str = "",
 
 @app.get("/api/v1/stats")
 def api_stats():
+    # 时间戳统一 UTC,"今日"改为明确的"近 24 小时",避免时区歧义
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
     conn = get_conn()
     try:
-        today = conn.execute(
-            "SELECT COUNT(*) FROM jobs WHERE first_seen_at >= date('now','localtime')"
-        ).fetchone()[0]
-        posts_today = conn.execute(
-            "SELECT COUNT(*) FROM posts WHERE first_seen_at >= date('now','localtime')"
-        ).fetchone()[0]
         return {
             "jobs_total": conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],
             "posts_total": conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0],
-            "jobs_today": today,
-            "posts_today": posts_today,
+            "jobs_24h": conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE first_seen_at >= ?", (cutoff,)).fetchone()[0],
+            "posts_24h": conn.execute(
+                "SELECT COUNT(*) FROM posts WHERE first_seen_at >= ?", (cutoff,)).fetchone()[0],
         }
     finally:
         conn.close()
