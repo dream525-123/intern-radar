@@ -5,4 +5,5 @@ uvicorn>=0.32
 jinja2>=3.1
 fonttools>=4.55
 pillow>=11.0
+playwright>=1.49
 pytest>=8.3
