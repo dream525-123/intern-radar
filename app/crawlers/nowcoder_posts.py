@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 import parsel
 
 from .. import config
+from ..db import update_post_content
 from ..models import Post
 from ..pipeline import clean_text
 from .base import HttpFetcher
@@ -172,7 +173,6 @@ def enrich_details(conn, limit: int = 5) -> int:
 
     每轮限量(默认 5 条)+ 每请求限速,增量补齐存量。
     """
-    from .db import update_post_content
     rows = conn.execute(
         """SELECT source, src_id FROM posts
            WHERE source='nowcoder' AND length(content) < ?

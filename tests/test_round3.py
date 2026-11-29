@@ -111,6 +111,18 @@ def test_update_post_content_reindexes(conn):
     assert [r["src_id"] for r in hits] == ["1"]
 
 
+def test_enrich_details_updates_content(conn, monkeypatch):
+    """评审三 #4 的回归:曾因相对导入写错(.db vs ..db)在 CI 上整体失效。"""
+    save_posts(conn, [Post(source="nowcoder", src_id="1", title="面经",
+                           url="https://x/1", content="预览文字")])
+    monkeypatch.setattr("app.crawlers.nowcoder_posts.fetch_detail_text",
+                        lambda fetcher, pid: f"补抓的详情正文 {pid},远超三百字" * 5)
+    from app.crawlers.nowcoder_posts import enrich_details
+    assert enrich_details(conn, limit=1) == 1
+    row = conn.execute("SELECT content FROM posts WHERE src_id='1'").fetchone()
+    assert "补抓的详情正文" in row["content"]
+
+
 # ---------- 小项:快照时间 UTC ----------
 
 def test_snapshot_generated_at_utc(tmp_path):
