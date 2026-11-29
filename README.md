@@ -1,0 +1,82 @@
+# 实习雷达 intern-radar
+
+聚合 **实习岗位** 与 **面经/笔试面试题** 的个人工具站:爬虫抓取 → SQLite 入库 → FastAPI 展示,一个项目同时产出 GitHub 仓库、本地 demo、技术博客三份材料。
+
+## 功能
+
+- **双源实习岗位**:牛客实习广场 + 实习僧,自动去重合并,按关键词/城市/技术方向/来源筛选
+- **面经频道**:牛客面经(含笔试题、面试题原文摘要),支持标题/公司搜索
+- **技术方向自动归类**:标题关键词 → 后端 / 前端 / 算法/大模型 / 客户端 / 测试 / 数据 等标签
+- **JSON API**:`/api/v1/jobs`、`/api/v1/posts`、`/api/v1/stats`
+- **增量抓取 + 去重**:`(source, src_id)` 唯一键,重复抓取只刷新 `last_seen_at`,不产生冗余
+- **实习僧字体反爬破解**:薪资/天数/时长在源站被自定义字体编码,本项目通过字体 cmap 字形名映射还原明文(见 `app/crawlers/shixiseng_font.py`)
+
+## 快速开始
+
+```bash
+pip install -r requirements.txt
+# 面经源需要无头浏览器,首次使用安装一次:
+playwright install chromium
+
+# 抓取(三个源全跑,或指定: crawl shixiseng)
+python -m app.cli crawl
+
+# 启动 Web
+python -m app.cli serve            # http://127.0.0.1:8000
+
+# 测试(全离线,基于存档样本)
+pytest tests/ -v
+```
+
+## 定时运行
+
+### Windows 任务计划程序
+
+```bat
+schtasks /Create /TN "intern-radar" /SC DAILY /ST 08:30 ^
+  /TR "cmd /c cd /d G:\ZCode\intern-radar && python -m app.cli crawl"
+```
+
+### GitHub Actions(仓库自带 `.github/workflows/crawl.yml` 时)
+
+让 CI 每天定时抓取并把 SQLite 数据提交回仓库,Web 层读仓库里的库文件即可无服务器展示。
+
+## 目录结构
+
+```
+app/
+  config.py            # 限速、UA、路径等全部策略参数
+  db.py                # SQLite schema 与 upsert
+  models.py            # Job / Post 数据模型
+  pipeline.py          # 清洗、方向标签、去重入库
+  api.py               # FastAPI 页面与 JSON API
+  cli.py               # crawl / serve 命令
+  crawlers/
+    base.py            # HttpFetcher:限速/重试/robots/样本存档
+    browser.py         # Playwright 渲染 SPA 页面
+    nowcoder_jobs.py   # 牛客实习广场(SSR 解析)
+    nowcoder_posts.py  # 牛客面经(无头浏览器)
+    shixiseng.py       # 实习僧列表(SSR 解析)
+    shixiseng_font.py  # 字体反爬破解
+web/                   # Jinja2 模板 + 静态资源(零构建)
+tests/                 # 离线单测,基于 data/samples/ 存档的真实页面
+docs/                  # 技术博客提纲
+data/samples/          # 抓取页面存档,单测夹具 + 页面改版排查
+```
+
+## 数据源与合规
+
+- 只抓**公开列表页**,遵守 robots.txt(见 `base.py` 的实现,含"空 robots 文件 = 未发布规则"的规范处理)
+- 每域名请求间隔 2~6 秒随机抖动,每天跑 1~2 次,远低于正常浏览强度
+- 默认使用如实标明身份的 UA(站点方可直接识别/联系);被拒时切换浏览器 UA 的开关在 `config.py`
+- 所有条目**链接回源站**,摘要仅截取预览长度;不绕过登录、验证码或签名接口
+- 仅个人学习使用,请勿商用或二次分发数据
+
+## 已知的取舍(Roadmap)
+
+| 事项 | 现状 | 升级方向 |
+|---|---|---|
+| 牛客/实习僧翻页 | 只抓第一页(翻页走带签名 XHR) | 逆向接口或增大浏览器滚动轮数 |
+| 面经数量 | 浏览器滚动 3 轮,约 10 条/次 | 增加滚动轮数 / 多 tag 页 |
+| 部署 | 本地运行 | GitHub Actions 定时抓取 + 静态快照上线 |
+| 订阅推送 | 无 | 新岗位匹配关键词 → 邮件/微信推送 |
