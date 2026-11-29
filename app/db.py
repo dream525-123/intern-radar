@@ -96,7 +96,33 @@ def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate_naive_timestamps(conn)
     return conn
+
+
+def _migrate_naive_timestamps(conn: sqlite3.Connection) -> None:
+    """一次性迁移(评审二 #4):时间戳统一 UTC 之前入库的行没有时区后缀。
+
+    这些行只可能来自 CI 缓存里的旧库——Actions 的本地时区就是 UTC,
+    所以朴素串按 UTC 补 '+00:00' 是精确的;若个别行产自 Windows 本地
+    (北京时间),误差 ≤8 小时,只影响归档时点,可接受。
+    幂等:补过时区的行不会再命中条件。
+    """
+    migrated = 0
+    for table, cols in (("jobs", ("first_seen_at", "last_seen_at")),
+                        ("posts", ("first_seen_at", "last_seen_at")),
+                        ("jobs_archive", ("first_seen_at", "last_seen_at")),
+                        ("posts_archive", ("first_seen_at", "last_seen_at")),
+                        ("run_log", ("started_at", "finished_at"))):
+        for col in cols:
+            cur = conn.execute(
+                f"UPDATE {table} SET {col} = {col} || '+00:00' "
+                f"WHERE {col} LIKE '____-__-__T__:__:__' "
+                f"AND instr({col}, '+') = 0 AND {col} != ''")
+            migrated += cur.rowcount if cur.rowcount > 0 else 0
+    if migrated:
+        conn.commit()
+        print(f"[migrate] 已为 {migrated} 个无时区时间戳补上 +00:00")
 
 
 def now() -> str:
@@ -168,28 +194,41 @@ def upsert_post(conn: sqlite3.Connection, post: Post) -> bool:
     return False
 
 
-def archive_stale(conn: sqlite3.Connection, days: int) -> int:
+def archive_stale(conn: sqlite3.Connection, days: int,
+                  sources: list[str] | None = None) -> int:
     """把超过新鲜度窗口(连续 days 天没再见面)的记录移入归档表。
 
-    源站撤下的岗位/面经由此从展示层消失,但历史保留在 *_archive
-    供日后分析。返回归档的总条数。
+    sources 限定归档范围(老师评审二 #3):单源抓取(如 crawl shixiseng)
+    不应把本次没抓的其他源的数据也归档掉。None 表示全部源。
+    源站撤下的岗位/面经由此从展示层消失,但历史保留在 *_archive 供日后分析。
+    返回归档的总条数。
     """
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     ts = now()
+    src_clause = ""
+    extra: list = []
+    if sources:
+        marks = ",".join("?" * len(sources))
+        src_clause = f" AND source IN ({marks})"
+        extra = list(sources)
     cols_j = ("source, src_id, title, company, city, salary, days_per_week,"
               " duration, tags, url, first_seen_at, last_seen_at")
     cols_p = ("source, src_id, title, author, category, company, excerpt,"
               " content, publish_time, url, first_seen_at, last_seen_at")
     conn.execute(
         f"INSERT INTO jobs_archive ({cols_j}, archived_at) "
-        f"SELECT {cols_j}, ? FROM jobs WHERE last_seen_at < ?", (ts, cutoff))
+        f"SELECT {cols_j}, ? FROM jobs WHERE last_seen_at < ?{src_clause}",
+        [ts, cutoff, *extra])
     n_jobs = conn.execute("SELECT changes()").fetchone()[0]
-    conn.execute(f"DELETE FROM jobs WHERE last_seen_at < ?", (cutoff,))
+    conn.execute(f"DELETE FROM jobs WHERE last_seen_at < ?{src_clause}",
+                 [cutoff, *extra])
     conn.execute(
         f"INSERT INTO posts_archive ({cols_p}, archived_at) "
-        f"SELECT {cols_p}, ? FROM posts WHERE last_seen_at < ?", (ts, cutoff))
+        f"SELECT {cols_p}, ? FROM posts WHERE last_seen_at < ?{src_clause}",
+        [ts, cutoff, *extra])
     n_posts = conn.execute("SELECT changes()").fetchone()[0]
-    conn.execute(f"DELETE FROM posts WHERE last_seen_at < ?", (cutoff,))
+    conn.execute(f"DELETE FROM posts WHERE last_seen_at < ?{src_clause}",
+                 [cutoff, *extra])
     conn.commit()
     return n_jobs + n_posts
 

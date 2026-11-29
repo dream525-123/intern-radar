@@ -43,9 +43,9 @@ def cmd_crawl(args: argparse.Namespace, fetchers: dict | None = None) -> int:
         "nowcoder-posts": fetch_nowcoder_posts,
     }
     conn = connect()
-    archived = archive_stale(conn, config.FRESH_DAYS)
+    archived = archive_stale(conn, config.FRESH_DAYS, sources=names)
     if archived:
-        print(f"== 归档 {archived} 条超 {config.FRESH_DAYS} 天未更新的记录 ==")
+        print(f"== 归档 {archived} 条超 {config.FRESH_DAYS} 天未更新的记录(仅本次源: {names}) ==")
     outcomes: list[tuple[str, str, int]] = []  # (源, ok/error, 条数)
     for name in names:
         started = now()
