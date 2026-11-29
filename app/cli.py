@@ -8,6 +8,7 @@
 """
 import argparse
 import logging
+import os
 
 from . import config
 from .crawlers.nowcoder_jobs import fetch_jobs as fetch_nowcoder_jobs
@@ -47,9 +48,23 @@ def _warn_if_drop(conn, source: str, count: int, started: str,
         log_run(conn, source, "ok", started, new_jobs=new_jobs,
                 new_posts=new_posts, items_count=count, message=message)
         print(f"   [WARN] {message}")
+        _send_warning_to_webhook(message)
     else:
         log_run(conn, source, "ok", started, new_jobs=new_jobs,
                 new_posts=new_posts, items_count=count)
+
+
+def _send_warning_to_webhook(message: str) -> None:
+    """告警外送(评审六):复用订阅的企业微信 webhook,未配置则静默跳过。"""
+    webhook = os.environ.get("NOTIFY_WECHAT_WEBHOOK")
+    if not webhook:
+        return
+    try:
+        from .notify import _post_wechat
+        if _post_wechat(webhook, f"**实习雷达抓取告警**:{message}"):
+            print("   告警已通过企业微信 webhook 外送")
+    except Exception as exc:
+        print(f"   [WARN] 告警外送失败:{exc}")
 
 
 def _archive_one(conn, source: str) -> None:

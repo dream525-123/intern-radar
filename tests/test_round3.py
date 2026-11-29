@@ -165,6 +165,45 @@ def test_crawl_after_enrich_keeps_full_content(conn):
     assert len(row["content"]) > 500  # 全文保留,未被预览覆盖
 
 
+def test_notify_channels_independent(conn, monkeypatch):
+    """评审六 #3:微信成功、邮件失败,邮件用户下一轮仍能收到同一批。"""
+    from app import notify
+    save_jobs(conn, [Job(source="t", src_id="1", title="上海 Java实习生",
+                         url="https://x/1", city="上海")])
+    monkeypatch.setenv("NOTIFY_KEYWORDS", "java")
+    monkeypatch.setenv("NOTIFY_WECHAT_WEBHOOK", "https://example.com/hook")
+    monkeypatch.setenv("NOTIFY_SMTP_HOST", "smtp.x.com")
+    monkeypatch.setattr("app.notify._post_wechat", lambda w, c: True)
+    email_calls = []
+    monkeypatch.setattr("app.notify._send_email",
+                        lambda c: email_calls.append(c) or False)
+    assert notify.notify_new_matches(conn) == 1  # 仅微信成功
+    cols = conn.execute("SELECT notified_wechat, notified_email FROM jobs").fetchone()
+    assert cols["notified_wechat"] and not cols["notified_email"]
+    monkeypatch.setattr("app.notify._send_email",
+                        lambda c: email_calls.append(c) or True)
+    assert notify.notify_new_matches(conn) == 1  # 下轮邮件补收同一批
+    assert len(email_calls) == 2  # 首轮失败尝试 + 轮次二成功,共两次尝试
+
+
+def test_warning_sends_webhook(conn, monkeypatch):
+    """告警外送:配置了 webhook 时产出骤降要主动提醒。"""
+    from app import notify
+    save_jobs(conn, [Job(source="shixiseng", src_id="1", title="x", url="https://x/1")])
+    monkeypatch.setenv("NOTIFY_WECHAT_WEBHOOK", "https://example.com/hook")
+    sent = []
+    monkeypatch.setattr("app.notify._post_wechat",
+                        lambda w, c: sent.append(c) or True)
+    cli._warn_if_drop(conn, "shixiseng", 2, "t1", new_jobs=0)  # 低于阈值 5
+    assert any("低于阈值" in c for c in sent)
+
+
+def test_warning_silent_without_webhook(conn, monkeypatch):
+    monkeypatch.delenv("NOTIFY_WECHAT_WEBHOOK", raising=False)
+    save_jobs(conn, [Job(source="shixiseng", src_id="1", title="x", url="https://x/1")])
+    cli._warn_if_drop(conn, "shixiseng", 2, "t1", new_jobs=0)  # 不抛错即通过
+
+
 # ---------- 评审四:订阅推送 ----------
 
 def test_notify_matches_and_webhook(conn, monkeypatch):
@@ -203,8 +242,8 @@ def test_notify_marks_and_no_double_push(conn, monkeypatch):
     assert notify.notify_new_matches(conn) == 1
     assert notify.notify_new_matches(conn) == 0  # 已打标,不重复推
     assert len(sent) == 1
-    row = conn.execute("SELECT notified_at FROM jobs").fetchone()
-    assert row["notified_at"]
+    row = conn.execute("SELECT notified_wechat FROM jobs").fetchone()
+    assert row["notified_wechat"]
 
 
 def test_notify_city_and_tag_keywords(conn, monkeypatch):

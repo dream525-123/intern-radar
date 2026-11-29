@@ -47,6 +47,30 @@ def test_salary_structured_in_db(conn):
     assert rows["2"]["salary_min"] is None
 
 
+# ---------- 跨源合并(评审六 #4) ----------
+
+def test_dedup_key_normalize():
+    from app.pipeline import normalize_dedup_key
+    a = normalize_dedup_key("字节跳动", "Java 实习生(实习)", "上海")
+    b = normalize_dedup_key("字节跳动 ", "Java实习生-实习", "上海")
+    assert a == b and a  # 标点/空格差异不影响匹配
+    assert normalize_dedup_key("", "实习生", "上海") == ""  # 公司缺失不合并
+
+
+def test_dedup_key_stored(conn):
+    save_jobs(conn, [
+        Job(source="nowcoder", src_id="1", title="Java 实习生", url="https://x/1",
+            company="字节跳动", city="上海"),
+        Job(source="shixiseng", src_id="2", title="Java实习生", url="https://x/2",
+            company="字节跳动", city="上海"),
+        Job(source="shixiseng", src_id="3", title="前端实习生", url="https://x/3",
+            company="字节跳动", city="上海"),
+    ])
+    keys = {r["src_id"]: r["dedup_key"] for r in conn.execute("SELECT src_id, dedup_key FROM jobs")}
+    assert keys["1"] == keys["2"] and keys["1"]  # 同岗异源 → 同 key
+    assert keys["3"] != keys["1"]  # 不同岗位不合并
+
+
 # ---------- 归档范围(评审二 #3) ----------
 
 def test_archive_scoped_to_sources(conn):

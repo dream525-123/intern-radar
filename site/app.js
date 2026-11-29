@@ -61,6 +61,22 @@ function pagerHtml(page, pages, param) {
     ${page < pages ? link(page + 1, "下一页") : ""}`;
 }
 
+/* "上次访问后新增"标记(评审五引入,评审六重构):
+   按 src_id 记录已读集合,而不是整站时间戳——
+   时间戳会被任何筛选/翻页/切 tab 提前消费掉;
+   已读集合只在岗位 tab 真正可见时写入,直接打开 ?tab=posts 不消费。 */
+const SEEN_KEY = "ir_seen_jobs";
+function loadSeen() {
+  try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || "[]")); }
+  catch (e) { return new Set(); }
+}
+function persistSeen(seen) {
+  try {
+    // 只保留最近 2000 个,防止 localStorage 无限膨胀
+    localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-2000)));
+  } catch (e) { /* 隐私模式等场景静默降级 */ }
+}
+
 function renderJobs() {
   const kw = state.jq.trim().toLowerCase();
   const all = DATA.jobs.filter((j) =>
@@ -69,20 +85,33 @@ function renderJobs() {
     (!state.jtag || (j.tags || "").split(",").includes(state.jtag)) &&
     (!state.jsource || j.source === state.jsource));
 
-  $("job-total").textContent = `共 ${all.length} 条`;
-  // "上次访问后新增"标记(评审五:localStorage 即可,无需后端)
-  const lastVisit = localStorage.getItem("ir_last_visit");
-  const lastVisitTs = lastVisit ? new Date(lastVisit) : null;
-  localStorage.setItem("ir_last_visit", new Date().toISOString());
+  // 跨源合并(评审六):规范化 key(公司+标题+城市)相同的岗位合成一张卡,
+  // 其余来源以"另见"链接保留——两源收录同一岗位时不再显示两条
+  const primaryByKey = new Map();
+  const cards = [];
+  for (const j of all) {
+    const k = j.dedup_key || "";
+    if (k && primaryByKey.has(k)) {
+      primaryByKey.get(k).alts.push(j);
+    } else {
+      const card = Object.assign({}, j, { alts: [] });
+      if (k) primaryByKey.set(k, card);
+      cards.push(card);
+    }
+  }
+  $("job-total").textContent = all.length === cards.length
+    ? `共 ${all.length} 条`
+    : `共 ${all.length} 条(含同岗合并后 ${cards.length} 条)`;
+  const seen = loadSeen();
   // 薪资速览:筛选结果里结构化日薪的平均值(周期非"天"的岗位不参与)
   const daily = all.filter((j) => j.salary_period === "天" && j.salary_max);
   $("job-avg").textContent = daily.length >= 3
     ? `平均 ${Math.round(daily.reduce((s, j) =>
         s + ((j.salary_min || j.salary_max) + j.salary_max) / 2, 0) / daily.length)} 元/天(${daily.length} 条)`
     : "";
-  const pages = Math.max(1, Math.ceil(all.length / PER_PAGE));
+  const pages = Math.max(1, Math.ceil(cards.length / PER_PAGE));
   state.jp = Math.min(state.jp, pages);
-  const rows = all.slice((state.jp - 1) * PER_PAGE, state.jp * PER_PAGE);
+  const rows = cards.slice((state.jp - 1) * PER_PAGE, state.jp * PER_PAGE);
 
   $("job-list").innerHTML = rows.length ? rows.map((j) => `
     <div class="card">
@@ -97,12 +126,18 @@ function renderJobs() {
         ${j.duration ? chip(j.duration) : ""}
         ${(j.tags || "").split(",").filter(Boolean).map((t) => chip(t, "chip chip-tag")).join("")}
         ${chip(sourceName(j.source), "chip chip-src")}
-        ${lastVisitTs && j.first_seen_at && new Date(j.first_seen_at) > lastVisitTs
-          ? chip("新", "chip chip-new") : ""}
+        ${j.alts.map((a) => `<a class="chip chip-src" href="${safeUrl(a.url)}" target="_blank" rel="noopener" title="同一岗位的另一个来源">另见 ${sourceName(a.source)}</a>`).join("")}
+        ${!seen.has(j.src_id) ? chip("新", "chip chip-new") : ""}
         <span class="seen">收录于 ${formatDay(j.first_seen_at)}</span>
       </div>
     </div>`).join("")
     : `<p class="empty">没有匹配的岗位</p>`;
+  // 已读标记:仅当岗位 tab 真正可见、且用户看到了这几行时才写入
+  if (state.tab === "jobs" && rows.length) {
+    const updated = loadSeen();
+    rows.forEach((j) => updated.add(j.src_id));
+    persistSeen(updated);
+  }
   $("job-pager").innerHTML = pagerHtml(state.jp, pages, "jp");
 }
 

@@ -91,6 +91,21 @@ def parse_salary(text: str):
     return None
 
 
+# 跨源合并的规范化 key(评审六 #4):公司+标题+城市,
+# 去掉空白与中英文标点后小写化——两源写法差异在标点/空格时能对上
+_DEDUP_STRIP_RE = re.compile(r"[\s()（）【】\[\]/、,，。．.\-—·]+")
+
+
+def normalize_dedup_key(company: str, title: str, city: str) -> str:
+    """生成跨源合并 key。公司或标题缺失时返回空串:
+    空值参与合并会把一堆岗位误合到一起,宁可不合。"""
+    parts = [_DEDUP_STRIP_RE.sub("", clean_text(text) or "").lower()
+             for text in (company, title, city)]
+    if not parts[0] or not parts[1]:
+        return ""
+    return "|".join(parts)
+
+
 def classify(title: str) -> tuple[str, ...]:
     """按关键词给岗位打方向标签。
 
@@ -124,6 +139,7 @@ def save_jobs(conn, jobs: list[Job]) -> int:
         if not job.title or not job.src_id:
             continue  # 关键字段缺失直接丢弃,防止脏数据入库
         job.tags = classify(job.title)
+        job.dedup_key = normalize_dedup_key(job.company, job.title, job.city)
         parsed = parse_salary(job.salary)
         if parsed:
             job.salary_min, job.salary_max, job.salary_period = parsed

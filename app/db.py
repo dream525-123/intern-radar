@@ -86,9 +86,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     days_per_week TEXT DEFAULT '',
     duration     TEXT DEFAULT '',
     tags         TEXT DEFAULT '',
+    dedup_key    TEXT DEFAULT '',   -- 跨源合并 key(公司+标题+城市规范化),空串不合并
     url          TEXT NOT NULL,
     first_seen_at TEXT NOT NULL,
-    notified_at  TEXT DEFAULT '',  -- 订阅推送时间(评审五 #2):推送过就不再推,一天两跑不重复
+    notified_wechat TEXT DEFAULT '',  -- 渠道独立打标(评审六 #3):发送成功才标,渠道间互不影响
+    notified_email  TEXT DEFAULT '',
     last_seen_at TEXT NOT NULL,
     UNIQUE(source, src_id)
 );
@@ -207,8 +209,13 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE run_log ADD COLUMN items_count INTEGER DEFAULT 0")
         conn.commit()
     jcols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
-    if "notified_at" not in jcols:
-        conn.execute("ALTER TABLE jobs ADD COLUMN notified_at TEXT DEFAULT ''")
+    if "notified_wechat" not in jcols:
+        # notified_at(旧的单渠道打标列)保留在旧库里不再使用
+        conn.execute("ALTER TABLE jobs ADD COLUMN notified_wechat TEXT DEFAULT ''")
+        conn.execute("ALTER TABLE jobs ADD COLUMN notified_email TEXT DEFAULT ''")
+        conn.commit()
+    if "dedup_key" not in jcols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN dedup_key TEXT DEFAULT ''")
         conn.commit()
 
 
@@ -253,11 +260,12 @@ def upsert_job(conn: sqlite3.Connection, job: Job) -> bool:
         """INSERT OR IGNORE INTO jobs
            (source, src_id, title, company, city, salary, salary_min,
             salary_max, salary_period, days_per_week, duration, tags,
-            url, first_seen_at, last_seen_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            dedup_key, url, first_seen_at, last_seen_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (job.source, job.src_id, job.title, job.company, job.city, job.salary,
          job.salary_min, job.salary_max, job.salary_period,
-         job.days_per_week, job.duration, ",".join(job.tags), job.url, ts, ts),
+         job.days_per_week, job.duration, ",".join(job.tags),
+         job.dedup_key, job.url, ts, ts),
     )
     if cur.rowcount == 1:
         return True
@@ -273,12 +281,13 @@ def upsert_job(conn: sqlite3.Connection, job: Job) -> bool:
                days_per_week=COALESCE(NULLIF(?, ''), days_per_week),
                duration=COALESCE(NULLIF(?, ''), duration),
                tags=COALESCE(NULLIF(?, ''), tags),
+               dedup_key=COALESCE(NULLIF(?, ''), dedup_key),
                last_seen_at=?
            WHERE source=? AND src_id=?""",
         (job.title, job.company, job.city, job.salary,
          job.salary_min, job.salary_max, job.salary_period,
-         job.days_per_week, job.duration, ",".join(job.tags), ts,
-         job.source, job.src_id),
+         job.days_per_week, job.duration, ",".join(job.tags),
+         job.dedup_key, ts, job.source, job.src_id),
     )
     return False
 

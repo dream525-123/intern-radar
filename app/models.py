@@ -22,6 +22,7 @@ class Job:
     days_per_week: str = ""  # 如 "5天/周"
     duration: str = ""     # 如 "实习3个月" / "最少3个月"
     tags: tuple[str, ...] = ()  # 方向标签,由 pipeline 归类
+    dedup_key: str = ""    # 跨源合并 key(公司+标题+城市规范化),空串不参与合并
 
 
 @dataclass

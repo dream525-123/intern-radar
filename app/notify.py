@@ -34,32 +34,55 @@ def get_keywords() -> list[str]:
 
 
 def notify_new_matches(conn) -> int:
-    """匹配未推送过的岗位并推送,成功后打标(评审五 #2)。
+    """按渠道独立匹配、推送、打标(评审六 #3)。
 
-    每天两轮抓取,24h 时间窗会让早上的岗位晚上再推一遍——
-    所以用 notified_at 打标去重,时间窗只作兜底。
-    匹配串包含标题/公司/城市/方向标签(评审五 #3):
-    按城市或方向订阅的用户才有意义。
+    渠道之间互不影响:微信成功、邮件失败时,邮件用户下一轮仍会收到,
+    因为两个渠道各有自己的打标列(notified_wechat / notified_email)。
+    命中超过 20 条时按每轮 20 条分批,多轮跑完后会陆续送达——这是
+    有意的限流设计,README 已写明。
     """
     keywords = get_keywords()
     if not keywords:
         return 0
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=CUTOFF_HOURS)
               ).isoformat(timespec="seconds")
+    channels = []
+    webhook = os.environ.get("NOTIFY_WECHAT_WEBHOOK")
+    if webhook:
+        channels.append(("notified_wechat",
+                         lambda content: _post_wechat(webhook, content)))
+    if os.environ.get("NOTIFY_SMTP_HOST"):
+        channels.append(("notified_email", _send_email))
+
+    sent = 0
+    for mark_col, sender in channels:
+        matches = _unnotified_matches(conn, keywords, cutoff, mark_col)
+        if not matches:
+            continue
+        if sender(_build_content(keywords, matches)):
+            _mark_notified(conn, mark_col, matches)
+            sent += 1
+    log.info("订阅推送:发送 %d 个渠道", sent)
+    return sent
+
+
+def _unnotified_matches(conn, keywords: list[str], cutoff: str,
+                        mark_col: str) -> list[dict]:
+    """取该渠道还没推送过、且命中关键词的岗位(单轮至多 20 条)。"""
     rows = conn.execute(
-        """SELECT id, title, company, city, tags, salary, url, source FROM jobs
-           WHERE notified_at = '' AND first_seen_at >= ?""", (cutoff,)).fetchall()
+        f"""SELECT id, title, company, city, tags, salary, url, source FROM jobs
+            WHERE {mark_col} = '' AND first_seen_at >= ?""", (cutoff,)).fetchall()
     matches = [
         dict(r) for r in rows
         if any(kw.lower() in " ".join(filter(None, [
             r["title"], r["company"] or "", r["city"] or "",
             (r["tags"] or "").replace(",", " ")])).lower()
             for kw in keywords)
-    ][:20]  # 推送条数封顶,防止关键词太宽刷屏
-    if not matches:
-        log.info("订阅推送:无未推送的命中岗位")
-        return 0
+    ]
+    return matches[:20]
 
+
+def _build_content(keywords: list[str], matches: list[dict]) -> str:
     source_name = {"nowcoder": "牛客", "shixiseng": "实习僧"}
     lines = [f"**实习雷达订阅提醒**:命中关键词 {'、'.join(keywords)},"
              f"新增 {len(matches)} 条", ""]
@@ -67,22 +90,15 @@ def notify_new_matches(conn) -> int:
         lines.append(f"> [{m['title']}]({m['url']}) "
                      f"{source_name.get(m['source'], m['source'])} · "
                      f"{m['city'] or '—'} · {m['salary'] or '面议'} · {m['company'] or ''}")
-    content = "\n".join(lines)
+    return "\n".join(lines)
 
-    sent = 0
-    webhook = os.environ.get("NOTIFY_WECHAT_WEBHOOK")
-    if webhook and _post_wechat(webhook, content):
-        sent += 1
-    if os.environ.get("NOTIFY_SMTP_HOST") and _send_email(content):
-        sent += 1
-    if sent:
-        # 至少一个渠道发送成功才打标;全失败则下轮重试
-        ts = now()
-        conn.executemany("UPDATE jobs SET notified_at=? WHERE id=?",
-                         [(ts, m["id"]) for m in matches])
-        conn.commit()
-    log.info("订阅推送:命中 %d 条,发送 %d 个渠道", len(matches), sent)
-    return sent
+
+def _mark_notified(conn, mark_col: str, matches: list[dict]) -> None:
+    """渠道发送成功后才给该渠道的命中项打标(列名来自内部白名单)。"""
+    ts = now()
+    conn.executemany(f"UPDATE jobs SET {mark_col}=? WHERE id=?",
+                     [(ts, m["id"]) for m in matches])
+    conn.commit()
 
 
 def _post_wechat(webhook: str, content: str) -> bool:
