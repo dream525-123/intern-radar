@@ -82,8 +82,12 @@ def parse_jd_html(html: str) -> str:
 
 
 def fetch_jd_text(fetcher: HttpFetcher, job_id: str) -> str | None:
-    """抓一条岗位详情页的 JD;失败/无正文返回 None。"""
-    html = fetcher.get(f"https://www.nowcoder.com/jobs/detail/{job_id}")
+    """抓一条岗位详情页的 JD;失败/无正文返回 None。
+
+    save_sample=False:同 fetch_detail_text,一岗一 URL 会让样本无限累积。
+    """
+    html = fetcher.get(f"https://www.nowcoder.com/jobs/detail/{job_id}",
+                       save_sample=False)
     if not html:
         return None
     text = parse_jd_html(html)

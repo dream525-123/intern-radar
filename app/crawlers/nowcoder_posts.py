@@ -159,9 +159,14 @@ def parse_detail_html(html: str) -> str:
 
 
 def fetch_detail_text(fetcher: HttpFetcher | None, post_id: str) -> str | None:
-    """抓一条面经详情页并返回正文;失败返回 None,不影响主流程。"""
+    """抓一条面经详情页并返回正文;失败返回 None,不影响主流程。
+
+    save_sample=False:详情页一帖一个 URL,自动存档会让 samples 目录
+    无限膨胀;回归夹具用仓库里固定保存的两份详情样本即可。
+    """
     fetcher = fetcher or HttpFetcher(sample_prefix="nowcoder")
-    html = fetcher.get(f"https://www.nowcoder.com/discuss/{post_id}")
+    html = fetcher.get(f"https://www.nowcoder.com/discuss/{post_id}",
+                       save_sample=False)
     if not html:
         return None
     text = parse_detail_html(html)
