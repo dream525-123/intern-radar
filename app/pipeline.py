@@ -25,13 +25,17 @@ DIRECTION_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 _WS = re.compile(r"\s+")
+# 字体解码失败的兜底校验(评审 #3):残留的 PUA 区码点一律剔除,
+# 让 upsert 的"空值不覆盖"逻辑接管,避免乱码污染或误存。
+_PUA_RE = re.compile(r"[\uE000-\uF8FF]")
 
 
 def clean_text(text: str | None) -> str:
-    """把各种空白(换行、缩进、&nbsp;残留)压成单个空格并去首尾。"""
+    """把各种空白(换行、缩进、&nbsp;残留)压成单个空格并去首尾;
+    剔除 PUA 区码点(字体解码失败的残留)。"""
     if not text:
         return ""
-    return _WS.sub(" ", text).strip()
+    return _WS.sub(" ", _PUA_RE.sub("", text)).strip()
 
 
 def classify(title: str) -> tuple[str, ...]:

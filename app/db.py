@@ -2,10 +2,12 @@
 
 去重策略:唯一键 (source, src_id)。
 - 首次见到:插入,记 first_seen_at / last_seen_at
-- 再次见到:更新可变字段并刷新 last_seen_at(岗位下线与否交给展示层按 last_seen 过滤)
+- 再次见到:可变字段"只覆盖非空值"(COALESCE(NULLIF)),防止某次
+  抓取异常(如字体解码失败)用空值/乱码污染已有好数据;时间戳统一 UTC
+下线岗位由 archive_stale 按新鲜度窗口移入归档表,主表只留活跃数据。
 """
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .config import DB_PATH
@@ -65,11 +67,16 @@ def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
 
 
 def now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    """统一 UTC 时间戳:Windows(+8) 与 CI(UTC) 产出一致,可直接字符串比较。"""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def upsert_job(conn: sqlite3.Connection, job: Job) -> bool:
-    """入库一条岗位。返回 True 表示新插入,False 表示命中已有记录(仅刷新)。"""
+    """入库一条岗位。返回 True 表示新插入,False 表示命中已有记录(仅刷新)。
+
+    更新时用 COALESCE(NULLIF(?, ''), 列) 语义:本次抓取解析出的空值
+    不会覆盖库里已有的非空值(评审 #3)。
+    """
     ts = now()
     cur = conn.execute(
         """INSERT OR IGNORE INTO jobs
@@ -83,8 +90,14 @@ def upsert_job(conn: sqlite3.Connection, job: Job) -> bool:
         return True
     conn.execute(
         """UPDATE jobs
-           SET title=?, company=?, city=?, salary=?, days_per_week=?,
-               duration=?, tags=?, last_seen_at=?
+           SET title=?,
+               company=COALESCE(NULLIF(?, ''), company),
+               city=COALESCE(NULLIF(?, ''), city),
+               salary=COALESCE(NULLIF(?, ''), salary),
+               days_per_week=COALESCE(NULLIF(?, ''), days_per_week),
+               duration=COALESCE(NULLIF(?, ''), duration),
+               tags=COALESCE(NULLIF(?, ''), tags),
+               last_seen_at=?
            WHERE source=? AND src_id=?""",
         (job.title, job.company, job.city, job.salary, job.days_per_week,
          job.duration, ",".join(job.tags), ts, job.source, job.src_id),
@@ -106,8 +119,13 @@ def upsert_post(conn: sqlite3.Connection, post: Post) -> bool:
         return True
     conn.execute(
         """UPDATE posts
-           SET title=?, author=?, category=?, company=?, excerpt=?,
-               publish_time=?, last_seen_at=?
+           SET title=?,
+               author=COALESCE(NULLIF(?, ''), author),
+               category=COALESCE(NULLIF(?, ''), category),
+               company=COALESCE(NULLIF(?, ''), company),
+               excerpt=COALESCE(NULLIF(?, ''), excerpt),
+               publish_time=COALESCE(NULLIF(?, ''), publish_time),
+               last_seen_at=?
            WHERE source=? AND src_id=?""",
         (post.title, post.author, post.category, post.company, post.excerpt,
          post.publish_time, ts, post.source, post.src_id),
