@@ -87,10 +87,15 @@ jobs:
       - name: 配置 Pages
         uses: actions/configure-pages@v5
 
+      # artifact 名带 run_id + attempt:重跑失败任务时不会再上传同名
+      # artifact 导致 deploy-pages 报 "Multiple artifacts" 卡死(评审五部署事故)
       - name: 上传站点
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: site
 
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
