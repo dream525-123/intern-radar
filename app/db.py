@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     tags         TEXT DEFAULT '',
     url          TEXT NOT NULL,
     first_seen_at TEXT NOT NULL,
+    notified_at  TEXT DEFAULT '',  -- 订阅推送时间(评审五 #2):推送过就不再推,一天两跑不重复
     last_seen_at TEXT NOT NULL,
     UNIQUE(source, src_id)
 );
@@ -204,6 +205,10 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     rcols = {row[1] for row in conn.execute("PRAGMA table_info(run_log)")}
     if "items_count" not in rcols:
         conn.execute("ALTER TABLE run_log ADD COLUMN items_count INTEGER DEFAULT 0")
+        conn.commit()
+    jcols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+    if "notified_at" not in jcols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN notified_at TEXT DEFAULT ''")
         conn.commit()
 
 

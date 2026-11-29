@@ -174,7 +174,68 @@ def test_notify_dormant_without_keywords(conn, monkeypatch):
     assert notify.notify_new_matches(conn) == 0  # 未配置关键词,完全休眠
 
 
-# ---------- 小项:快照时间 UTC ----------
+# ---------- 评审五 #2/#3:去重推送与城市关键词 ----------
+
+def test_notify_marks_and_no_double_push(conn, monkeypatch):
+    """一天两轮抓取,同一岗位只推一次(评审五 #2)。"""
+    from app import notify
+    save_jobs(conn, [Job(source="t", src_id="1", title="上海 Java实习生",
+                         url="https://x/1", city="上海")])
+    monkeypatch.setenv("NOTIFY_KEYWORDS", "java")
+    monkeypatch.setenv("NOTIFY_WECHAT_WEBHOOK", "https://example.com/hook")
+    sent = []
+    monkeypatch.setattr("app.notify._post_wechat",
+                        lambda webhook, content: sent.append(content) or True)
+    assert notify.notify_new_matches(conn) == 1
+    assert notify.notify_new_matches(conn) == 0  # 已打标,不重复推
+    assert len(sent) == 1
+    row = conn.execute("SELECT notified_at FROM jobs").fetchone()
+    assert row["notified_at"]
+
+
+def test_notify_city_and_tag_keywords(conn, monkeypatch):
+    """城市/方向关键词要能命中(评审五 #3)。"""
+    from app import notify
+    save_jobs(conn, [
+        Job(source="t", src_id="1", title="mysteriously named role", url="https://x/1",
+            city="上海", tags=("后端",)),
+        Job(source="t", src_id="2", title="前端实习生", url="https://x/2", city="北京"),
+    ])
+    monkeypatch.setenv("NOTIFY_KEYWORDS", "上海,前端")
+    monkeypatch.setenv("NOTIFY_WECHAT_WEBHOOK", "https://example.com/hook")
+    sent = []
+    monkeypatch.setattr("app.notify._post_wechat",
+                        lambda webhook, content: sent.append(content) or True)
+    assert notify.notify_new_matches(conn) == 1
+    assert "mysteriously" in sent[0]  # 城市命中
+    assert "前端实习生" in sent[0]    # 标签命中
+
+
+# ---------- 评审五 #5:SMTP 端口自适应 ----------
+
+def test_smtp_port_selects_tls_mode(monkeypatch):
+    from app import notify
+    used = {}
+
+    class FakeSSL:
+        def __init__(self, host, port, timeout): used["ssl"] = True
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    class FakePlain:
+        def __init__(self, host, port, timeout): used["plain"] = True
+        def starttls(self): used["starttls"] = True
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    monkeypatch.setattr(notify.smtplib, "SMTP_SSL", FakeSSL)
+    monkeypatch.setattr(notify.smtplib, "SMTP", FakePlain)
+    with notify._smtp_connect("smtp.x.com", 465):
+        pass
+    assert used.get("ssl") and not used.get("starttls")
+    with notify._smtp_connect("smtp.x.com", 587):
+        pass
+    assert used.get("starttls")
 
 def test_snapshot_generated_at_utc(tmp_path):
     """评审四紧急项的回归:导出必须落在 out_dir,

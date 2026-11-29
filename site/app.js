@@ -70,6 +70,10 @@ function renderJobs() {
     (!state.jsource || j.source === state.jsource));
 
   $("job-total").textContent = `共 ${all.length} 条`;
+  // "上次访问后新增"标记(评审五:localStorage 即可,无需后端)
+  const lastVisit = localStorage.getItem("ir_last_visit");
+  const lastVisitTs = lastVisit ? new Date(lastVisit) : null;
+  localStorage.setItem("ir_last_visit", new Date().toISOString());
   // 薪资速览:筛选结果里结构化日薪的平均值(周期非"天"的岗位不参与)
   const daily = all.filter((j) => j.salary_period === "天" && j.salary_max);
   $("job-avg").textContent = daily.length >= 3
@@ -93,6 +97,8 @@ function renderJobs() {
         ${j.duration ? chip(j.duration) : ""}
         ${(j.tags || "").split(",").filter(Boolean).map((t) => chip(t, "chip chip-tag")).join("")}
         ${chip(sourceName(j.source), "chip chip-src")}
+        ${lastVisitTs && j.first_seen_at && new Date(j.first_seen_at) > lastVisitTs
+          ? chip("新", "chip chip-new") : ""}
         <span class="seen">收录于 ${formatDay(j.first_seen_at)}</span>
       </div>
     </div>`).join("")

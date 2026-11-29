@@ -34,27 +34,35 @@ def get_keywords() -> list[str]:
 
 
 def notify_new_matches(conn) -> int:
-    """匹配最近 24h 收录的新岗位并推送。返回成功发送的渠道数。"""
+    """匹配未推送过的岗位并推送,成功后打标(评审五 #2)。
+
+    每天两轮抓取,24h 时间窗会让早上的岗位晚上再推一遍——
+    所以用 notified_at 打标去重,时间窗只作兜底。
+    匹配串包含标题/公司/城市/方向标签(评审五 #3):
+    按城市或方向订阅的用户才有意义。
+    """
     keywords = get_keywords()
     if not keywords:
         return 0
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=CUTOFF_HOURS)
               ).isoformat(timespec="seconds")
     rows = conn.execute(
-        """SELECT title, company, city, salary, url, source FROM jobs
-           WHERE first_seen_at >= ?""", (cutoff,)).fetchall()
+        """SELECT id, title, company, city, tags, salary, url, source FROM jobs
+           WHERE notified_at = '' AND first_seen_at >= ?""", (cutoff,)).fetchall()
     matches = [
         dict(r) for r in rows
-        if any(kw.lower() in (r["title"] + " " + (r["company"] or "")).lower()
-               for kw in keywords)
+        if any(kw.lower() in " ".join(filter(None, [
+            r["title"], r["company"] or "", r["city"] or "",
+            (r["tags"] or "").replace(",", " ")])).lower()
+            for kw in keywords)
     ][:20]  # 推送条数封顶,防止关键词太宽刷屏
     if not matches:
-        log.info("订阅推送:最近 %d 小时无命中关键词的新岗位", CUTOFF_HOURS)
+        log.info("订阅推送:无未推送的命中岗位")
         return 0
 
     source_name = {"nowcoder": "牛客", "shixiseng": "实习僧"}
     lines = [f"**实习雷达订阅提醒**:命中关键词 {'、'.join(keywords)},"
-             f"最近新增 {len(matches)} 条", ""]
+             f"新增 {len(matches)} 条", ""]
     for m in matches:
         lines.append(f"> [{m['title']}]({m['url']}) "
                      f"{source_name.get(m['source'], m['source'])} · "
@@ -67,6 +75,12 @@ def notify_new_matches(conn) -> int:
         sent += 1
     if os.environ.get("NOTIFY_SMTP_HOST") and _send_email(content):
         sent += 1
+    if sent:
+        # 至少一个渠道发送成功才打标;全失败则下轮重试
+        ts = now()
+        conn.executemany("UPDATE jobs SET notified_at=? WHERE id=?",
+                         [(ts, m["id"]) for m in matches])
+        conn.commit()
     log.info("订阅推送:命中 %d 条,发送 %d 个渠道", len(matches), sent)
     return sent
 
@@ -85,6 +99,15 @@ def _post_wechat(webhook: str, content: str) -> bool:
     return False
 
 
+def _smtp_connect(host: str, port: int):
+    """按端口选择连接方式(评审五 #5):465 走 SSL,587 等走 STARTTLS。"""
+    if port == 465:
+        return smtplib.SMTP_SSL(host, port, timeout=15)
+    smtp = smtplib.SMTP(host, port, timeout=15)
+    smtp.starttls()
+    return smtp
+
+
 def _send_email(content: str) -> bool:
     host = os.environ.get("NOTIFY_SMTP_HOST")
     port = int(os.environ.get("NOTIFY_SMTP_PORT", "465"))
@@ -99,7 +122,7 @@ def _send_email(content: str) -> bool:
         msg["Subject"] = "实习雷达订阅提醒:有命中关键词的新岗位"
         msg["From"] = formataddr(("intern-radar", user))
         msg["To"] = to
-        with smtplib.SMTP_SSL(host, port, timeout=15) as smtp:
+        with _smtp_connect(host, port) as smtp:
             smtp.login(user, password)
             smtp.sendmail(user, [to], msg.as_string())
         return True

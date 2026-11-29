@@ -62,6 +62,16 @@ jobs:
 
       - name: 抓取三个数据源
         run: python -m app.cli crawl
+        # 订阅推送的可选配置(评审五 #1):Secrets 必须显式注入进程,
+        # 否则 README 里配了也白配;未配置的 Secrets 为空串,推送自动休眠
+        env:
+          NOTIFY_KEYWORDS: ${{ secrets.NOTIFY_KEYWORDS }}
+          NOTIFY_WECHAT_WEBHOOK: ${{ secrets.NOTIFY_WECHAT_WEBHOOK }}
+          NOTIFY_SMTP_HOST: ${{ secrets.NOTIFY_SMTP_HOST }}
+          NOTIFY_SMTP_PORT: ${{ secrets.NOTIFY_SMTP_PORT }}
+          NOTIFY_SMTP_USER: ${{ secrets.NOTIFY_SMTP_USER }}
+          NOTIFY_SMTP_PASS: ${{ secrets.NOTIFY_SMTP_PASS }}
+          NOTIFY_EMAIL_TO: ${{ secrets.NOTIFY_EMAIL_TO }}
 
       - name: 生成静态快照
         run: python -m app.cli export

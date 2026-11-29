@@ -65,6 +65,7 @@ main { padding: 20px 16px 40px; }
 }
 .chip-tag { background: var(--accent-soft); border-color: #d6e0ff; color: var(--accent); }
 .chip-src { background: #fff7ed; border-color: #ffe3c2; color: #c2570a; }
+.chip-new { background: #fff0f0; border-color: #ffc9c9; color: #e03131; font-weight: 600; }
 .seen { color: var(--muted); font-size: 12px; margin-left: auto; }
 .excerpt { color: #55555c; font-size: 14px; margin: 6px 0 0; }
 .empty { text-align: center; color: var(--muted); padding: 40px 0; }
